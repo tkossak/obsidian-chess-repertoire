@@ -51,7 +51,7 @@ const cards = (root: ReturnType<typeof layout>['root']): CanvasCard[] =>
 		segmentId: segment.id,
 		fen: `position-${segment.id} w KQkq - 0 1`,
 		flipped: false,
-		range: `${segment.depth + 1}`,
+		heading: `${segment.depth + 1}`,
 		rows: segment.moves.map((move, index) => ({
 			number: index + 1,
 			white: move.san,
@@ -122,6 +122,18 @@ describe('toCanvas', () => {
 				'*Never drilled*',
 			].join('\n')
 		);
+	});
+
+	it('writes repertoire titles as literal text in the card heading', () => {
+		const { root, layout: placed } = layout();
+		const data = cards(root);
+
+		data[0].heading = '[Pirc] *Defense* · 3–10';
+
+		const canvas = toCanvas(placed, data);
+		const trunk = canvas.nodes.find((node) => node.id === 'a')!;
+
+		assert.equal(trunk.text.split('\n')[0], '**\\[Pirc\\] \\*Defense\\* · 3–10**');
 	});
 
 	it('turns the boards round for a repertoire written for Black', () => {

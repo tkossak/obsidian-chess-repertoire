@@ -42,8 +42,8 @@ export interface CanvasRow {
 /** What a card says, handed over rather than recomputed here. */
 export interface CanvasCard {
 	segmentId: string;
-	/** e.g. `1-10`, the moves the card covers. */
-	range: string;
+	/** The card name and move range as plain text. */
+	heading: string;
 	/** The moves, paired the way a scoresheet pairs them. */
 	rows: CanvasRow[];
 	/** How the line is holding up, or null where there is nothing to say. */
@@ -118,6 +118,9 @@ const boardBlock = (card: CanvasCard | undefined): string => {
 	].join('\n');
 };
 
+const markdownHeading = (heading: string): string =>
+	`**${heading.replace(/[\r\n]+/g, ' ').replace(/[\\`*_~<>=[\]]/g, '\\$&')}**`;
+
 /**
  * The map as a canvas file.
  *
@@ -138,7 +141,7 @@ export const toCanvas = (
 			id: node.segment.id,
 			type: 'text',
 			text: [
-				`**${card?.range ?? ''}**`,
+				markdownHeading(card?.heading ?? ''),
 				boardBlock(card),
 				scoresheet(card?.rows ?? []),
 				card?.state ? `*${card.state}*` : '',

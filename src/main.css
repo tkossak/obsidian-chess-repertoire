@@ -1324,20 +1324,23 @@
 }
 
 .cs-map-card-state {
-	width: 7px;
+	flex: 0 0 7px;
 	height: 7px;
 	border-radius: 50%;
 	background-color: var(--cs-map-state, var(--text-faint));
 }
 
 .cs-map-card-range {
+	min-width: 0;
+	overflow-wrap: anywhere;
 	color: var(--text-normal);
 	font-weight: 600;
 }
 
-/* Pushed to the far edge, so the range and the state read as one group. */
+/* Pushed to the far edge, so the heading and the state read as one group. */
 .cs-map-card-count {
 	margin-left: auto;
+	white-space: nowrap;
 }
 
 .cs-map-card-note {
@@ -1471,21 +1474,16 @@
 	background-color: var(--background-modifier-hover);
 }
 
-.cs-map-sheet .cs-map-move.is-current {
-	color: var(--text-accent);
-	font-weight: 700;
-}
-
 .cs-map-sheet .cs-map-move.is-undrilled {
 	color: var(--text-faint);
 }
 
-/*
- * A board drawn from the FEN the segment ends on: a grid of squares with the
- * real piece sprites dropped into them. Not a live board - a map can hold a
- * hundred of these, and a hundred board instances is a different feature - but
- * the same pieces and the same theme as the repertoire it came from.
- */
+.cs-map-sheet .cs-map-move[aria-current='true'] {
+	background-color: var(--background-modifier-hover);
+	color: var(--text-accent);
+	font-weight: 700;
+}
+
 /*
  * A `chessPosition` block: a board and nothing else. Sized to the width it is
  * given rather than fixed, since the card of an exported canvas is wider than
@@ -1508,6 +1506,28 @@
 	align-self: center;
 	width: 132px;
 	height: 132px;
+}
+
+.cs-map-thumbnail {
+	position: relative;
+	align-self: center;
+}
+
+button.cs-map-source-button {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	width: 100%;
+	height: 100%;
+	margin: 0;
+	/* The board is the visual control; theme button backgrounds must not cover it. */
+	opacity: 0;
+	cursor: pointer;
+}
+
+.cs-map-source-button:is(:hover, :focus-visible) + .cs-map-board-wrap {
+	border-radius: 3px;
+	outline: 2px solid var(--text-accent);
 }
 
 .cs-map-board {

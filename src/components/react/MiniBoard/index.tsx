@@ -31,8 +31,6 @@ export interface MiniBoardProps {
 	fen: string;
 	flipped: boolean;
 	boardColor: BoardColor;
-	/** Tooltip naming the position, where there is something to name it. */
-	label?: string;
 	/** Board edge in px. Left off, it fills whatever box it is put in. */
 	size?: number;
 }
@@ -48,7 +46,6 @@ export const MiniBoard = ({
 	fen,
 	flipped,
 	boardColor,
-	label,
 	size,
 }: MiniBoardProps) => {
 	// Flattened to sixty-four squares, each carrying its own name. Naming them
@@ -76,7 +73,6 @@ export const MiniBoard = ({
 	return (
 		<div
 			className="cs-map-board-wrap cg-wrap"
-			title={label}
 			style={size ? { width: size, height: size } : undefined}
 		>
 			<div className={`cs-map-board ${boardColor}-board`} aria-hidden="true">

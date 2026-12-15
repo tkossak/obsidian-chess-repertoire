@@ -1,6 +1,17 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
-import { mergeDrillStats, mergeRepertoires } from '../src/lib/merge';
+import {
+	mergeDrillStats,
+	mergeRepertoires as mergeInputs,
+} from '../src/lib/merge';
+import {
+	buildSegments,
+	cardHeading,
+	flattenSegments,
+	mapCardSources,
+	mapCardTitles,
+	toScoresheet,
+} from '../src/lib/move-map';
 import {
 	ChessRepertoireFileData,
 	ChessRepertoireMove,
@@ -60,6 +71,18 @@ const repertoire = (
 	rootFEN: ROOT,
 	...overrides,
 });
+
+const mergeRepertoires = (
+	repertoires: ChessRepertoireFileData[],
+	version: string
+) =>
+	mergeInputs(
+		repertoires.map((repertoire, index) => ({
+			repertoireId: `source-${index}`,
+			repertoire,
+		})),
+		version
+	);
 
 /** The merged tree as `san` lines, mainline first, each variation indented. */
 const outline = (moves: ChessRepertoireMove[], depth = 0): string[] =>
@@ -392,6 +415,167 @@ describe('mergeRepertoires', () => {
 
 		assert.equal(merged.repertoire.header.title, 'Italian + Ruy');
 		assert.equal(merged.repertoire.playerColor, 'b');
+	});
+});
+
+describe('merged map card titles', () => {
+	const titled = (title: string, sans: string) =>
+		repertoire(sans.split(' ').map((san) => mv(san)), {
+			header: { title },
+		});
+
+	const headings = (data: ChessRepertoireFileData) => {
+		const root = buildSegments(data)!;
+		const titles = mapCardTitles(root, data.header.title, data.mergedLines);
+
+		return flattenSegments(root).map((segment) =>
+			cardHeading(
+				toScoresheet(segment, (ply) => Math.floor(ply / 2) + 1),
+				titles?.get(segment.id)
+			)
+		);
+	};
+
+	it('keeps the original branch titles after either repertoire is renamed', () => {
+		const sideline = titled(
+			'3. e5 sideline',
+			'e4 d6 d4 Nf6 e5 dxe5 dxe5 Qxd1+ Kxd1 Ng4 Ke1 Nxe5'
+		);
+		const bc4 = titled(
+			'5. Bc4',
+			'e4 d6 d4 Nf6 Nc3 g6 Nf3 Bg7 Bc4 O-O O-O Nxe4 Nxe4 d5 Bd3 dxe4 Bxe4 Nd7 Be3 c5'
+		);
+		const merged = mergeRepertoires([sideline, bc4], '0.0.9').repertoire;
+
+		assert.equal(headings(merged)[0], '3. e5 sideline + 5. Bc4 · 1–2');
+
+		sideline.header.title = 'Renamed original';
+		const saved = JSON.parse(JSON.stringify(merged)) as ChessRepertoireFileData;
+
+		saved.header.title = 'Pirc Defense';
+
+		assert.deepEqual(headings(saved), [
+			'Pirc Defense · 1–2',
+			'3. e5 sideline · 3–6',
+			'5. Bc4 · 3–10',
+		]);
+	});
+
+	it('puts distinct titles on the first distinguishing card, not on shared cards or later variations', () => {
+		const knight = repertoire(
+			[mv('e4'), mv('e5'), mv('Nf3', { variants: [va([mv('Nf6')])] }), mv('Nc6')],
+			{ header: { title: 'King Knight' } }
+		);
+		const merged = mergeRepertoires(
+			[
+				knight,
+				titled('Vienna', 'e4 e5 Nc3'),
+				titled('King Knight again', 'e4 e5 Nf3 Nc6'),
+				titled('King Knight', 'e4 e5 Nf3 Nc6'),
+				titled('Sicilian', 'e4 c5'),
+			],
+			'0.0.9'
+		).repertoire;
+
+		merged.header.title = 'Openings';
+
+		assert.deepEqual(headings(merged), [
+			'Openings · 1',
+			'1',
+			'King Knight + King Knight again · 2',
+			'2',
+			'2',
+			'Vienna · 2',
+			'Sicilian · 1',
+		]);
+	});
+
+	it('keeps only the merged title on a one-card map and leaves old headings alone', () => {
+		const first = titled('First', 'e4 e5');
+		const merged = mergeRepertoires(
+			[first, titled('Second', 'e4 e5')],
+			'0.0.9'
+		).repertoire;
+
+		merged.header.title = 'One line';
+
+		assert.deepEqual(headings(merged), ['One line · 1']);
+		assert.deepEqual(headings(first), ['1']);
+	});
+
+	it('does not place a title above the card where its source mainline starts', () => {
+		const afterC5 = 'after-c5 w KQkq - 0 2';
+		const base = repertoire(
+			[
+				mv('e4', {
+					variants: [
+						va([
+							mv('c5', { after: afterC5, variants: [va([mv('c3')])] }),
+							mv('Nf3'),
+						]),
+					],
+				}),
+				mv('e5'),
+			],
+			{ header: { title: 'Open Game' } }
+		);
+		const sicilian = repertoire([mv('Nf3')], {
+			rootFEN: afterC5,
+			header: { title: 'Sicilian: Nf3' },
+		});
+		const merged = mergeRepertoires([base, sicilian], '0.0.9').repertoire;
+
+		assert.deepEqual(headings(merged), [
+			'Open Game + Sicilian: Nf3 · 1',
+			'Open Game · 1',
+			'1',
+			'Sicilian: Nf3 · 2',
+			'2',
+		]);
+	});
+});
+
+describe('merged map source thumbnails', () => {
+	const targets = (data: ChessRepertoireFileData) => {
+		const root = buildSegments(data)!;
+		const sources = mapCardSources(root, data.mergedSources);
+
+		return flattenSegments(root).map((segment) => [
+			segment.moves.map((move) => move.san).join(' '),
+			[...(sources?.get(segment.id)?.keys() ?? [])],
+		]);
+	};
+
+	it('links shared, mainline and variation thumbnails to the blocks that supplied them', () => {
+		const first = repertoire(
+			[mv('e4'), mv('e5', { variants: [va([mv('Nc3')])] }), mv('Nf3')],
+			{ header: { title: 'Same title' } }
+		);
+		const second = repertoire([mv('e4'), mv('e5'), mv('Bc4')], {
+			header: { title: 'Same title' },
+		});
+		const short = repertoire([mv('e4')]);
+		const merged = mergeRepertoires([first, second, short], '0.0.10').repertoire;
+
+		assert.deepEqual(targets(merged), [
+			['e4 e5', ['source-0', 'source-1', 'source-2']],
+			['Nf3', ['source-0']],
+			['Nc3', ['source-0']],
+			['Bc4', ['source-1']],
+		]);
+	});
+
+	it('offers the sources of the first moves on a starting-position thumbnail', () => {
+		const merged = mergeRepertoires(
+			[repertoire([mv('e4')]), repertoire([mv('d4')])],
+			'0.0.10'
+		).repertoire;
+
+		assert.deepEqual(targets(merged), [
+			['', ['source-0', 'source-1']],
+			['e4', ['source-0']],
+			['d4', ['source-1']],
+		]);
 	});
 });
 

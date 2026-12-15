@@ -27,6 +27,16 @@ const repertoires = new Map<HTMLElement, RepertoireKeyHandler>();
 
 /** The repertoire last interacted with, which is the one the keys belong to. */
 let active: HTMLElement | null = null;
+let suspended = 0;
+
+/** Let a modal's own key scope run instead of the repertoire behind it. */
+export const suspendRepertoireKeys = (): (() => void) => {
+	suspended++;
+
+	return () => {
+		suspended--;
+	};
+};
 
 /**
  * Puts a repertoire on the register for as long as it is on screen. The returned
@@ -79,6 +89,8 @@ const repertoireFor = (event: KeyboardEvent): HTMLElement | null => {
  * browser from scrolling on one.
  */
 export const handleRepertoireKey = (event: KeyboardEvent): boolean => {
+	if (suspended) return false;
+
 	const repertoire = repertoireFor(event);
 
 	if (!repertoire) return false;

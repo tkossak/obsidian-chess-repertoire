@@ -9,7 +9,7 @@ describe('findCodeBlocks', () => {
 		assert.deepEqual(findCodeBlocks('Just some prose.', 'chessRepertoire'), []);
 	});
 
-	it('returns the body of each matching block', () => {
+	it('finds the contents and opening line of each matching block', () => {
 		const content = note(
 			'# Italian',
 			'```chessRepertoire',
@@ -23,8 +23,8 @@ describe('findCodeBlocks', () => {
 		);
 
 		assert.deepEqual(findCodeBlocks(content, 'chessRepertoire'), [
-			'chessRepertoireId: one',
-			'chessRepertoireId: two\nboardSize: 400',
+			{ body: 'chessRepertoireId: one', line: 1 },
+			{ body: 'chessRepertoireId: two\nboardSize: 400', line: 5 },
 		]);
 	});
 
@@ -47,7 +47,7 @@ describe('findCodeBlocks', () => {
 		);
 
 		assert.deepEqual(findCodeBlocks(content, 'chessRepertoire'), [
-			'chessRepertoireId: real',
+			{ body: 'chessRepertoireId: real', line: 5 },
 		]);
 	});
 
@@ -66,7 +66,7 @@ describe('findCodeBlocks', () => {
 		);
 
 		assert.deepEqual(findCodeBlocks(content, 'chessRepertoire'), [
-			'  chessRepertoireId: one',
+			{ body: '  chessRepertoireId: one', line: 1 },
 		]);
 	});
 });

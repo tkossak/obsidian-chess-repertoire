@@ -1,5 +1,11 @@
+interface CodeBlock {
+	body: string;
+	/** Zero-based line of the opening fence. */
+	line: number;
+}
+
 /**
- * The bodies of every fenced code block in `content` written for `language`.
+ * The bodies and locations of fenced code blocks in `content` for `language`.
  *
  * A scan rather than a regex, so a fence inside a longer fence - a markdown
  * example holding a chessRepertoire block, say - is read as content and not as a
@@ -9,14 +15,15 @@
  * Its own module, free of Obsidian imports, so it can be tested without
  * dragging the whole API into the test bundle.
  */
-export const findCodeBlocks = (content: string, language: string): string[] => {
-	const blocks: string[] = [];
+export const findCodeBlocks = (content: string, language: string): CodeBlock[] => {
+	const blocks: CodeBlock[] = [];
 
 	let fence: string | null = null;
 	let isWanted = false;
 	let body: string[] = [];
+	let start = 0;
 
-	for (const line of content.split('\n')) {
+	for (const [index, line] of content.split(/\r?\n/).entries()) {
 		if (fence === null) {
 			const opening = line.match(/^\s*(`{3,})\s*(\S*)/);
 
@@ -25,6 +32,7 @@ export const findCodeBlocks = (content: string, language: string): string[] => {
 			fence = opening[1];
 			isWanted = opening[2] === language;
 			body = [];
+			start = index;
 
 			continue;
 		}
@@ -34,7 +42,7 @@ export const findCodeBlocks = (content: string, language: string): string[] => {
 		const closing = line.match(/^\s*(`{3,})\s*$/);
 
 		if (closing && closing[1].length >= fence.length) {
-			if (isWanted) blocks.push(body.join('\n'));
+			if (isWanted) blocks.push({ body: body.join('\n'), line: start });
 
 			fence = null;
 

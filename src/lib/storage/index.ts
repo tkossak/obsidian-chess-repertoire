@@ -16,7 +16,9 @@ import { ROOT_FEN } from 'src/main';
 // have no move to hang off. Backfilled to `[]` on load.
 // 0.0.8 adds `locked` to the repertoire. Optional, and absent means editable,
 // so there is nothing to migrate.
-export const CURRENT_STORAGE_VERSION = '0.0.8';
+// 0.0.9 adds `mergedLines`. Older merges have no source titles to backfill.
+// 0.0.10 records which source blocks contributed each merged position.
+export const CURRENT_STORAGE_VERSION = '0.0.10';
 
 /** Drill records are their own file and their own version line. */
 export const CURRENT_DRILL_VERSION = '0.0.1';
@@ -81,9 +83,28 @@ export const emptyDrillData = (): ChessRepertoireDrillData => ({
 	stats: {},
 });
 
+/** A source's mainline in the merged tree, with its title as it was at merge time. */
+export interface MergedSourceLine {
+	firstMoveId: string;
+	lastMoveId: string;
+	title: string | null;
+}
+
+/** The positions a source block contributed, identified in the merged tree. */
+export interface MergedRepertoireSource {
+	repertoireId: string;
+	title: string | null;
+	moveIds: string[];
+}
+
 export interface ChessRepertoireFileData {
 	version: string;
 	header: { title: string | null };
+	/** Present for new merges, even if none of the sources had a title. */
+	mergedLines?: MergedSourceLine[];
+	mergedSources?: MergedRepertoireSource[];
+	/** Where the source blocks were when the merge was made. */
+	mergeSourcePath?: string;
 	moves: ChessRepertoireMove[];
 	/**
 	 * Alternatives to the repertoire's first move.

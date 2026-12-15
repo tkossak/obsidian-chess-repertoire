@@ -1,5 +1,9 @@
 import { MoveTree, getReplies, positionKey } from 'src/lib/move-tree';
-import { ChessRepertoireMove } from 'src/lib/storage';
+import {
+	ChessRepertoireMove,
+	MergedRepertoireSource,
+	MergedSourceLine,
+} from 'src/lib/storage';
 
 /**
  * The id of the card standing for the starting position itself.
@@ -89,6 +93,88 @@ export const buildSegments = (tree: MoveTree): MapSegment | null => {
 		depth: 0,
 		children: replies.map((reply) => buildFrom(tree, reply, 0, 1)),
 	};
+};
+
+/**
+ * Names on a merged map: the current title at the root and each source title
+ * on the first card that singles out its mainline. Sources that end on the same
+ * card can share a label position; titles never split a run of moves.
+ */
+export const mapCardTitles = (
+	root: MapSegment,
+	title: string | null,
+	lines: readonly MergedSourceLine[] | undefined
+): Map<string, string> | undefined => {
+	if (!lines) return;
+
+	const titles = new Map<string, string>();
+
+	if (title) titles.set(root.id, title);
+	if (!root.children.length || !lines.some((line) => line.title)) return titles;
+
+	const ends = new Set<string>();
+	const locations = new Map<string, MapSegment | undefined>();
+
+	for (const { firstMoveId, lastMoveId } of lines) {
+		ends.add(lastMoveId);
+		locations.set(firstMoveId, undefined);
+		locations.set(lastMoveId, undefined);
+	}
+
+	const firstCards = new Map<MapSegment, MapSegment>();
+
+	// One endpoint card in this subtree, null for several, undefined for none.
+	// Walking up from the endpoints puts each on its earliest unshared card.
+	const locate = (segment: MapSegment): MapSegment | null | undefined => {
+		let onlyEnd: MapSegment | null | undefined;
+
+		for (const { moveId } of segment.moves) {
+			if (locations.has(moveId)) locations.set(moveId, segment);
+			if (ends.has(moveId)) onlyEnd = segment;
+		}
+
+		for (const child of segment.children) {
+			const end = locate(child);
+
+			if (end !== undefined) onlyEnd = onlyEnd === undefined ? end : null;
+		}
+
+		if (onlyEnd && segment.depth) firstCards.set(onlyEnd, segment);
+
+		return onlyEnd;
+	};
+
+	locate(root);
+
+	const branchTitles = new Map<string, Set<string>>();
+
+	for (const { firstMoveId, lastMoveId, title: sourceTitle } of lines) {
+		if (!sourceTitle) continue;
+
+		const start = locations.get(firstMoveId);
+		const end = locations.get(lastMoveId);
+
+		if (!start || !end) continue;
+
+		const first = firstCards.get(end) ?? end;
+		// A source that joined mid-line cannot name a card before its own moves.
+		const card = start.depth > first.depth ? start : first;
+
+		if (!card.depth) continue;
+
+		let names = branchTitles.get(card.id);
+
+		if (!names) {
+			names = new Set();
+			branchTitles.set(card.id, names);
+		}
+
+		names.add(sourceTitle);
+	}
+
+	for (const [id, names] of branchTitles) titles.set(id, [...names].join(' + '));
+
+	return titles;
 };
 
 /** Every segment in the tree, parents before children. */
@@ -239,22 +325,44 @@ export const findTranspositions = (
 	return transpositions;
 };
 
-/**
- * The move whose position a card shows: the last one on it, so every card shows
- * where its run of moves arrives.
- *
- * A card that forks therefore shows the position its children branch from, and
- * a card that ends a line shows how the line ends - the mate, the drawn
- * position, the endgame reached. Showing the *first* move instead left the
- * branches off one position looking like one another, since they differ from it
- * and from each other by a single move, while the card they hang off sat a move
- * behind the fork it was illustrating.
- *
- * Null only for the starting position's own card, which has no moves; the map
- * falls back to the repertoire's root FEN there.
- */
-export const anchorMove = (segment: MapSegment): ChessRepertoireMove | null =>
-	segment.moves[segment.moves.length - 1] ?? null;
+/** The source blocks that contain each thumbnail's position. */
+export const mapCardSources = (
+	root: MapSegment,
+	sources: readonly MergedRepertoireSource[] | undefined
+) => {
+	if (!sources?.length) return;
+
+	const previewMoveIds = new Set<string>();
+
+	for (const segment of flattenSegments(root)) {
+		// A move card is keyed by its first move, which its thumbnail previews.
+		if (segment.moves.length) previewMoveIds.add(segment.id);
+	}
+
+	const firstMoves = root.moves.length
+		? undefined
+		: new Set(root.children.map((child) => child.id));
+	const byCard = new Map<string, Map<string, MergedRepertoireSource>>();
+	const add = (cardId: string, source: MergedRepertoireSource) => {
+		let matches = byCard.get(cardId);
+
+		if (!matches) {
+			matches = new Map();
+			byCard.set(cardId, matches);
+		}
+
+		matches.set(source.repertoireId, source);
+	};
+
+	for (const source of sources) {
+		for (const moveId of source.moveIds) {
+			if (previewMoveIds.has(moveId)) add(moveId, source);
+			if (firstMoves?.has(moveId)) add(root.id, source);
+		}
+	}
+
+	return byCard;
+};
 
 /** One line of a scoresheet: a move number and the two moves under it. */
 export interface ScoresheetRow {
@@ -291,6 +399,20 @@ export const toScoresheet = (
 	}
 
 	return rows;
+};
+
+/** A card name, where available, followed by its move range. */
+export const cardHeading = (rows: ScoresheetRow[], title?: string): string => {
+	const first = rows[0]?.number;
+	const last = rows[rows.length - 1]?.number;
+	const range =
+		first === undefined
+			? 'Start'
+			: first === last
+			? `${first}`
+			: `${first}\u2013${last}`;
+
+	return title ? `${title} · ${range}` : range;
 };
 
 /** The piece on each square of a FEN, rank 8 first, or null for an empty one. */

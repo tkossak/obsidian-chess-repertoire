@@ -28,7 +28,6 @@ import 'chessground/assets/chessground.base.css';
 import 'chessground/assets/chessground.cburnett.css';
 import { nanoid } from 'nanoid';
 import { shutdownEngine } from './components/react/EvalBar/engine';
-import { findCodeBlocks } from './lib/blocks';
 import {
 	UnusedRepertoire,
 	UnusedScan,
@@ -41,7 +40,7 @@ import {
 import { handleRepertoireKey, releaseOnOutsideClick } from './lib/keyboard';
 import { chessRepertoireKeymap } from './lib/keyboard/extension';
 import { mergeDrillStats, mergeRepertoires } from './lib/merge';
-import { parseUserConfig } from './lib/obsidian';
+import { parseUserConfig, repertoireBlocksIn } from './lib/obsidian';
 import { looksLikeFen, parsePgn, titleFromHeaders } from './lib/pgn';
 import { parsePositionConfig } from './lib/position';
 import './main.css';
@@ -211,9 +210,12 @@ export default class ChessRepertoirePlugin extends Plugin {
 			// Kept for the same reason as the id above.
 			id: 'merge-chess-repertoires',
 			name: 'Merge every repertoire in this note into one',
-			editorCallback: async (editor: Editor) => {
+			editorCallback: async (editor: Editor, context) => {
 				const cursorPosition = editor.getCursor();
-				const ids = this.repertoireIdsIn(editor.getValue());
+				const ids = Array.from(
+					repertoireBlocksIn(editor.getValue()),
+					({ repertoireId }) => repertoireId
+				);
 
 				if (ids.length < 2) {
 					new Notice(
@@ -224,15 +226,19 @@ export default class ChessRepertoirePlugin extends Plugin {
 				}
 
 				try {
-					const repertoires = await Promise.all(
-						ids.map((id) => this.dataAdapter.loadFile(id))
+					const inputs = await Promise.all(
+						ids.map(async (repertoireId) => ({
+							repertoireId,
+							repertoire: await this.dataAdapter.loadFile(repertoireId),
+						}))
 					);
 
 					const { repertoire, skipped } = mergeRepertoires(
-						repertoires,
+						inputs,
 						CURRENT_STORAGE_VERSION
 					);
 
+					repertoire.mergeSourcePath = context.file?.path;
 					const mergedId = await this.dataAdapter.saveFile(repertoire);
 
 					// The merged repertoire keeps every move id, so the drills already done
@@ -491,25 +497,6 @@ export default class ChessRepertoirePlugin extends Plugin {
 				ctx.addChild(new PositionView(el, this.app, this.settings, config));
 			}
 		);
-	}
-
-	/**
-	 * The repertoire ids of every chessRepertoire block in a note, in the order they
-	 * appear. A block whose settings will not parse is left out rather than
-	 * taken as an error: it would not render either.
-	 */
-	private repertoireIdsIn(content: string): string[] {
-		return findCodeBlocks(content, 'chessRepertoire')
-			.map((body) => {
-				try {
-					return (
-						parseUserConfig(this.settings, body).chessRepertoireId?.trim() ?? ''
-					);
-				} catch {
-					return '';
-				}
-			})
-			.filter(Boolean);
 	}
 
 	/**

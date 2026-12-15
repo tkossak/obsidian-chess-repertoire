@@ -50,6 +50,8 @@ The network button opens the repertoire as a diagram - a trunk, and a card at ev
 
 Each card shows its moves, their labels, and a coloured edge for how well the line is holding up - drilled clean, shaky, never drilled, excluded, or missing a reply entirely. That last one is the useful one: it's a hole in the repertoire, sitting right next to lines that run fifteen moves deep.
 
+Each card starts by highlighting its first ply and showing the board just after it. Hover over a ply to preview its position. The card keeps showing that ply until the pointer leaves its move list. While pointing at a card, press Left or Right Arrow to step through the plies on that card without closing the map. Moving off the card restores its first ply. If the diagram branches before any move, the trunk shows the starting position instead.
+
 Lines that transpose into each other are marked with a small ⇄ that jumps you between them, so a repertoire built on move orders doesn't hide its overlaps.
 
 Drag to pan, scroll to zoom, click a move to jump the board there and close the map.
@@ -127,7 +129,11 @@ A copy installed by hand sits in the same folder as one installed from the store
 
 Put your cursor where you want the board and run **Chess Repertoire: Insert FEN/PGN-Editor at cursor position** (Use the Command palette (Ctrl+P)) A modal lets you paste a PGN, paste a FEN, or start a fresh game.
 
-To combine several repertoires in the same note into one, run **Chess Repertoire: Merge every chess repertoire in this note into one** with your cursor where you want the result. The first repertoire becomes the trunk; the others' lines are added as variations off it, and their notes fill in gaps rather than overwrite anything. This is done because I like to have the mainline first and the subvariations separated, but I also like to have a single board with all the variations together. 
+To combine several repertoires in the same note into one, run **Chess Repertoire: Merge every repertoire in this note into one** with your cursor where you want the result. The first repertoire becomes the trunk; the others' lines are added as variations off it, and their notes fill in gaps rather than overwrite anything.
+
+The merged map shows the repertoire's current title on the first card and the source titles on their mainline cards, alongside the move ranges. Source titles are captured when you merge. To label an older merge, run Merge again in a note containing only the source blocks.
+
+Click a board thumbnail in a newly merged map to jump to the original repertoire block. If several source blocks contain that position, choose one from the menu. Clicking a move still plays it on the merged board. To enable the thumbnail links on an older merge, merge the original blocks again.
 
 ## Settings
 

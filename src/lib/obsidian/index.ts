@@ -1,5 +1,6 @@
-import { parseYaml } from 'obsidian';
+import { App, MarkdownView, TFile, parseYaml } from 'obsidian';
 import { ChessRepertoirePluginSettings } from 'src/components/obsidian/SettingsTab';
+import { findCodeBlocks } from 'src/lib/blocks';
 
 /**
  * A block's settings: the plugin's defaults with whatever the block's YAML
@@ -38,3 +39,59 @@ export const parseUserConfig = (
 	chessRepertoireId: '',
 	...parseBlockConfig(content),
 });
+
+/** Repertoire blocks in note order, with the lines of their opening fences. */
+export function* repertoireBlocksIn(content: string) {
+	for (const { body, line } of findCodeBlocks(content, 'chessRepertoire')) {
+		let repertoireId: string | undefined;
+
+		try {
+			repertoireId = parseBlockConfig(body).chessRepertoireId?.trim();
+		} catch {
+			// A malformed block would not render as a repertoire either.
+			continue;
+		}
+
+		if (repertoireId) yield { repertoireId, line };
+	}
+}
+
+export interface RepertoireBlockLocation {
+	file: TFile;
+	line: number;
+}
+
+/**
+ * Look in the note displaying the merge first, then in the note where it was
+ * made. Resolve by id rather than by title or the block's old line number.
+ */
+export const findRepertoireSources = async (
+	app: App,
+	repertoireIds: string[],
+	notePath: string,
+	mergeSourcePath: string | undefined
+): Promise<Map<string, RepertoireBlockLocation>> => {
+	const wanted = new Set(repertoireIds);
+	const locations = new Map<string, RepertoireBlockLocation>();
+	const view = app.workspace.getActiveViewOfType(MarkdownView);
+
+	for (const path of new Set([notePath, mergeSourcePath])) {
+		const file = path && app.vault.getFileByPath(path);
+
+		if (!file) continue;
+
+		const content =
+			view?.file === file && view.getMode() === 'source'
+				? view.editor.getValue()
+				: await app.vault.cachedRead(file);
+
+		for (const { repertoireId, line } of repertoireBlocksIn(content)) {
+			if (!wanted.delete(repertoireId)) continue;
+
+			locations.set(repertoireId, { file, line });
+			if (!wanted.size) return locations;
+		}
+	}
+
+	return locations;
+};

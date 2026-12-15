@@ -1,4 +1,5 @@
 import { LayoutGrid, Maximize2, ZoomIn, ZoomOut } from 'lucide-react';
+import type { Scope } from 'obsidian';
 import * as React from 'react';
 import {
 	useCallback,
@@ -18,17 +19,27 @@ import {
 	readClassification,
 } from 'src/lib/classification';
 import { collectExcludedMoveIds } from 'src/lib/drill';
+import { suspendRepertoireKeys } from 'src/lib/keyboard';
 import {
+	MapNode,
 	MapSegment,
+	ScoresheetRow,
 	Transposition,
-	anchorMove,
 	buildSegments,
+	cardHeading,
 	findTranspositions,
 	layoutSegments,
+	mapCardSources,
+	mapCardTitles,
 	toScoresheet,
 } from 'src/lib/move-map';
 import { MoveTree, moveNumberAtPly } from 'src/lib/move-tree';
-import { ChessRepertoireMove, MoveDrillStats } from 'src/lib/storage';
+import {
+	ChessRepertoireMove,
+	MergedRepertoireSource,
+	MergedSourceLine,
+	MoveDrillStats,
+} from 'src/lib/storage';
 
 const CARD_WIDTH = 248;
 const GAP_X = 64;
@@ -46,13 +57,6 @@ const FIT_PADDING = 32;
 
 const clamp = (value: number, low: number, high: number) =>
 	Math.min(Math.max(value, low), high);
-
-/** Which position a card's board is showing, for its tooltip. */
-const positionLabel = (move: ChessRepertoireMove | null, number: number) => {
-	if (!move) return 'Starting position';
-
-	return `After ${number}${move.color === 'b' ? '...' : '.'} ${move.san}`;
-};
 
 /** What a card says it holds. The root card holds a choice rather than a run. */
 const countLabel = (segment: MapSegment): string => {
@@ -205,10 +209,147 @@ const TranspositionMark = ({
 	);
 };
 
+type StepPreview = (offset: -1 | 1) => void;
+
+const MapCard = ({
+	node: { segment, x, y },
+	rows,
+	title,
+	state,
+	holdsCurrent,
+	cardRef,
+	stepPreviewRef,
+	rootFEN,
+	flipped,
+	boardColor,
+	sourceButton,
+	excluded,
+	drawn,
+	transpositions,
+	onMoveClick,
+	onFollow,
+}: {
+	node: MapNode;
+	rows: ScoresheetRow[];
+	title?: string;
+	state: SegmentState;
+	holdsCurrent: boolean;
+	cardRef: React.Ref<HTMLDivElement>;
+	stepPreviewRef: React.MutableRefObject<StepPreview | null>;
+	rootFEN: string;
+	flipped: boolean;
+	boardColor: BoardColor;
+	sourceButton: React.ReactElement | null;
+	excluded: ReadonlySet<string>;
+	drawn: ReadonlySet<string>;
+	transpositions: ReadonlyMap<string, Transposition[]>;
+	onMoveClick: (moveId: string) => void;
+	onFollow: (segmentId: string) => void;
+}) => {
+	const { moves } = segment;
+	const [previewIndex, setPreviewIndex] = useState(0);
+	const previewMove = moves[previewIndex];
+	const board = (
+		<MiniBoard
+			fen={previewMove?.after ?? rootFEN}
+			flipped={flipped}
+			boardColor={boardColor}
+		/>
+	);
+
+	return (
+		<div
+			ref={cardRef}
+			className={`cs-map-card ${stateClass(state)}${
+				holdsCurrent ? ' is-current' : ''
+			}`}
+			style={{ left: x, top: y, width: CARD_WIDTH }}
+			onPointerEnter={({ pointerType }) => {
+				if (pointerType === 'touch' || moves.length < 2) return;
+
+				stepPreviewRef.current = (offset) => {
+					setPreviewIndex((index) => clamp(index + offset, 0, moves.length - 1));
+				};
+			}}
+			onPointerLeave={({ pointerType }) => {
+				if (pointerType === 'touch') return;
+
+				stepPreviewRef.current = null;
+				setPreviewIndex(0);
+			}}
+		>
+			<div className="cs-map-card-head" title={stateTitle(state)}>
+				<span className="cs-map-card-state" />
+				<span className="cs-map-card-range">{cardHeading(rows, title)}</span>
+				<span className="cs-map-card-count">{countLabel(segment)}</span>
+			</div>
+
+			{sourceButton ? (
+				<div className="cs-map-thumbnail">
+					{sourceButton}
+					{board}
+				</div>
+			) : (
+				board
+			)}
+
+			<div
+				className="cs-map-sheet"
+				onPointerLeave={({ pointerType }) => {
+					if (pointerType !== 'touch') setPreviewIndex(0);
+				}}
+			>
+				{rows.map((row) => (
+					<React.Fragment key={row.number}>
+						<span className="cs-map-sheet-number">{row.number}.</span>
+						{[row.white, row.black].map((move) =>
+							move ? (
+								<span className="cs-map-cell" key={move.moveId}>
+									<button
+										className={`cs-map-move${
+											excluded.has(move.moveId) ? ' is-undrilled' : ''
+										}`}
+										aria-current={move === previewMove || undefined}
+										title="Show this move on the board"
+										onPointerEnter={({ pointerType }) => {
+											if (pointerType !== 'touch')
+												setPreviewIndex(moves.indexOf(move));
+										}}
+										onClick={() => onMoveClick(move.moveId)}
+									>
+										{move.san}
+										<MoveMarks move={move} isDraw={drawn.has(move.moveId)} />
+									</button>
+									<TranspositionMark
+										elsewhere={transpositions.get(move.moveId)}
+										onFollow={onFollow}
+									/>
+								</span>
+							) : (
+								// A row holds at least one move, so a single gap key is enough.
+								<span key="gap" className="cs-map-sheet-gap" aria-hidden="true">
+									{'\u2026'}
+								</span>
+							)
+						)}
+					</React.Fragment>
+				))}
+			</div>
+
+			{state.isHole && (
+				<p className="cs-map-card-note">No reply recorded yet.</p>
+			)}
+		</div>
+	);
+};
+
 interface MoveMapProps {
+	scope: Scope;
 	tree: MoveTree;
 	rootFEN: string;
 	title: string | null;
+	mergedLines?: readonly MergedSourceLine[];
+	mergedSources?: readonly MergedRepertoireSource[];
 	currentMoveId: string | null;
 	firstPlayer: string;
 	initialMoveNumber: number;
@@ -218,6 +359,10 @@ interface MoveMapProps {
 	boardColor: BoardColor;
 	loadStats: () => Promise<Record<string, MoveDrillStats>>;
 	onSelectMove: (moveId: string) => void;
+	onSelectSources: (
+		sources: MergedRepertoireSource[],
+		thumbnail: HTMLButtonElement
+	) => void;
 	/** Writes the diagram out as a canvas file, answering where it went. */
 	onExport: (canvas: JsonCanvas) => Promise<string>;
 }
@@ -232,9 +377,12 @@ interface MoveMapProps {
  * there, a branch is an indent that could be one move or forty.
  */
 export const MoveMap = ({
+	scope,
 	tree,
 	rootFEN,
 	title,
+	mergedLines,
+	mergedSources,
 	currentMoveId,
 	firstPlayer,
 	initialMoveNumber,
@@ -242,6 +390,7 @@ export const MoveMap = ({
 	boardColor,
 	loadStats,
 	onSelectMove,
+	onSelectSources,
 	onExport,
 }: MoveMapProps) => {
 	const [stats, setStats] = useState<Record<string, MoveDrillStats>>({});
@@ -250,8 +399,30 @@ export const MoveMap = ({
 
 	const viewportRef = useRef<HTMLDivElement>(null);
 	const cardsRef = useRef(new Map<string, HTMLDivElement>());
+	const stepPreviewRef = useRef<StepPreview | null>(null);
 	const hasFittedRef = useRef(false);
 	const pannedRef = useRef(false);
+
+	useEffect(() => {
+		const resumeRepertoireKeys = suspendRepertoireKeys();
+		const step = (offset: -1 | 1): false | void => {
+			const stepPreview = stepPreviewRef.current;
+
+			if (!stepPreview) return;
+
+			stepPreview(offset);
+
+			return false;
+		};
+		const previous = scope.register([], 'ArrowLeft', () => step(-1));
+		const next = scope.register([], 'ArrowRight', () => step(1));
+
+		return () => {
+			scope.unregister(previous);
+			scope.unregister(next);
+			resumeRepertoireKeys();
+		};
+	}, [scope]);
 
 	// The diagram draws without them and colours in when they arrive; a repertoire
 	// never drilled has none to wait for.
@@ -272,6 +443,14 @@ export const MoveMap = ({
 	}, [loadStats]);
 
 	const root = useMemo(() => buildSegments(tree), [tree]);
+	const cardTitles = useMemo(
+		() => (root ? mapCardTitles(root, title, mergedLines) : undefined),
+		[mergedLines, root, title]
+	);
+	const cardSources = useMemo(
+		() => (root ? mapCardSources(root, mergedSources) : undefined),
+		[mergedSources, root]
+	);
 	const excluded = useMemo(() => collectExcludedMoveIds(tree), [tree]);
 	const drawn = useMemo(
 		() => collectDrawnMoveIds(tree, rootFEN),
@@ -307,10 +486,9 @@ export const MoveMap = ({
 
 		if (changed || Object.keys(heights).length !== cardsRef.current.size)
 			setHeights(measured);
-		// Keyed on the layout, which changes whenever the cards do - through
-		// `root` when the repertoire changes, through `heights` when a measurement
-		// lands. Measuring the same cards twice settles rather than loops.
-	}, [heights, layout]);
+		// A title can wrap and resize a card without changing its moves.
+		// Measuring the same cards twice settles rather than loops.
+	}, [cardTitles, heights, layout]);
 
 	const fit = useCallback(() => {
 		const viewport = viewportRef.current;
@@ -382,18 +560,21 @@ export const MoveMap = ({
 	const onPointerDown = useCallback((event: React.PointerEvent) => {
 		if (event.button !== 0) return;
 
-		const startX = event.clientX;
-		const startY = event.clientY;
+		let lastX = event.clientX;
+		let lastY = event.clientY;
 
 		pannedRef.current = false;
 
 		const onPointerMove = (moveEvent: PointerEvent) => {
-			const dx = moveEvent.clientX - startX;
-			const dy = moveEvent.clientY - startY;
+			const { clientX, clientY } = moveEvent;
+			const dx = clientX - lastX;
+			const dy = clientY - lastY;
 
 			// A few pixels of slop, so a click that wobbles is still a click.
 			if (!pannedRef.current && Math.abs(dx) + Math.abs(dy) < 4) return;
 
+			lastX = clientX;
+			lastY = clientY;
 			pannedRef.current = true;
 
 			setView((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
@@ -461,20 +642,15 @@ export const MoveMap = ({
 
 		return layout.nodes.map(({ segment }) => {
 			const state = segmentState(segment, excluded, stats, userColor);
-			const anchor = anchorMove(segment);
 			const rows = toScoresheet(segment, (ply) =>
 				moveNumberAtPly(ply, firstPlayer, initialMoveNumber)
 			);
 
 			return {
 				segmentId: segment.id,
-				fen: anchor ? anchor.after : rootFEN,
+				fen: segment.moves[0]?.after ?? rootFEN,
 				flipped: userColor === 'b',
-				range: !rows.length
-					? 'Start'
-					: rows[0].number === rows[rows.length - 1].number
-					? `${rows[0].number}`
-					: `${rows[0].number}\u2013${rows[rows.length - 1].number}`,
+				heading: cardHeading(rows, cardTitles?.get(segment.id)),
 				rows: rows.map((row) => ({
 					number: row.number,
 					white: labelled(row.white, drawn),
@@ -485,6 +661,7 @@ export const MoveMap = ({
 			};
 		});
 	}, [
+		cardTitles,
 		drawn,
 		excluded,
 		firstPlayer,
@@ -594,93 +771,61 @@ export const MoveMap = ({
 					{layout.nodes.map((node) => {
 						const { segment } = node;
 						const state = segmentState(segment, excluded, stats, userColor);
-						// Every card's board is the position its last move reaches.
-						const anchor = anchorMove(segment);
-						const anchorPly = segment.startPly + segment.moves.length - 1;
-						const anchorLabel = positionLabel(
-							anchor,
-							moveNumberAtPly(anchorPly, firstPlayer, initialMoveNumber)
-						);
+						const firstMove = segment.moves[0];
 						const rows = toScoresheet(segment, (ply) =>
 							moveNumberAtPly(ply, firstPlayer, initialMoveNumber)
 						);
 						const holdsCurrent = segment.moves.some(
 							(move) => move.moveId === currentMoveId
 						);
+						const sources = cardSources?.get(segment.id);
+						const sourceAction =
+							sources?.size === 1
+								? 'Open the source repertoire'
+								: 'Choose a source repertoire';
+						const sourceButton = sources ? (
+							<button
+								type="button"
+								className="cs-map-source-button"
+								onClick={(event) => {
+									if (event.detail && pannedRef.current) return;
+
+									onSelectSources([...sources.values()], event.currentTarget);
+								}}
+							>
+								{sourceAction} (
+								{firstMove
+									? `After ${rows[0].number}${
+											firstMove.color === 'b' ? '...' : '.'
+									  } ${firstMove.san}`
+									: 'Starting position'}
+								)
+							</button>
+						) : null;
 
 						return (
-							<div
+							<MapCard
 								key={segment.id}
-								ref={(element) => {
+								node={node}
+								rows={rows}
+								title={cardTitles?.get(segment.id)}
+								state={state}
+								holdsCurrent={holdsCurrent}
+								cardRef={(element) => {
 									if (element) cardsRef.current.set(segment.id, element);
 									else cardsRef.current.delete(segment.id);
 								}}
-								className={`cs-map-card ${stateClass(state)}${
-									holdsCurrent ? ' is-current' : ''
-								}`}
-								style={{
-									left: node.x,
-									top: node.y,
-									width: CARD_WIDTH,
-								}}
-							>
-								<div className="cs-map-card-head" title={stateTitle(state)}>
-									<span className="cs-map-card-state" />
-									<span className="cs-map-card-range">
-										{!rows.length
-											? 'Start'
-											: rows[0].number === rows[rows.length - 1].number
-											? rows[0].number
-											: `${rows[0].number}\u2013${rows[rows.length - 1].number}`}
-									</span>
-									<span className="cs-map-card-count">{countLabel(segment)}</span>
-								</div>
-
-								<MiniBoard
-									fen={anchor ? anchor.after : rootFEN}
-									flipped={userColor === 'b'}
-									boardColor={boardColor}
-									label={anchorLabel}
-								/>
-
-								<div className="cs-map-sheet">
-									{rows.map((row) => (
-										<React.Fragment key={row.number}>
-											<span className="cs-map-sheet-number">{row.number}.</span>
-											{[row.white, row.black].map((move) =>
-												move ? (
-													<span className="cs-map-cell" key={move.moveId}>
-														<button
-															className={`cs-map-move${
-																move.moveId === currentMoveId ? ' is-current' : ''
-															}${excluded.has(move.moveId) ? ' is-undrilled' : ''}`}
-															title="Show this move on the board"
-															onClick={() => onMoveClick(move.moveId)}
-														>
-															{move.san}
-															<MoveMarks move={move} isDraw={drawn.has(move.moveId)} />
-														</button>
-														<TranspositionMark
-															elsewhere={transpositions.get(move.moveId)}
-															onFollow={focusSegment}
-														/>
-													</span>
-												) : (
-													// A row exists because a move was put in it, so at most
-													// one of the two halves is a gap and one key covers it.
-													<span key="gap" className="cs-map-sheet-gap" aria-hidden="true">
-														{'\u2026'}
-													</span>
-												)
-											)}
-										</React.Fragment>
-									))}
-								</div>
-
-								{state.isHole && (
-									<p className="cs-map-card-note">No reply recorded yet.</p>
-								)}
-							</div>
+								stepPreviewRef={stepPreviewRef}
+								rootFEN={rootFEN}
+								flipped={userColor === 'b'}
+								boardColor={boardColor}
+								sourceButton={sourceButton}
+								excluded={excluded}
+								drawn={drawn}
+								transpositions={transpositions}
+								onMoveClick={onMoveClick}
+								onFollow={focusSegment}
+							/>
 						);
 					})}
 				</div>

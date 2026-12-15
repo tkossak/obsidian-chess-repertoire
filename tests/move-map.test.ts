@@ -1,9 +1,11 @@
 import { strict as assert } from 'node:assert';
 import { describe, it } from 'node:test';
+import { Chess } from 'chess.js';
+import { createElement } from 'react';
+import { JsonCanvas } from '../src/lib/canvas';
 import {
 	MapSegment,
 	ROOT_SEGMENT_ID,
-	anchorMove,
 	buildSegments,
 	fenToBoard,
 	findTranspositions,
@@ -13,6 +15,8 @@ import {
 } from '../src/lib/move-map';
 import { MoveTree, positionKey } from '../src/lib/move-tree';
 import { ChessRepertoireMove } from '../src/lib/storage';
+import { closeDom, installDom } from './stubs/dom';
+import { createModalScope } from './stubs/obsidian';
 
 const mv = (
 	san: string,
@@ -111,7 +115,6 @@ describe('buildSegments', () => {
 		// a card with nothing on it, and one child per candidate first move.
 		assert.equal(root.id, ROOT_SEGMENT_ID);
 		assert.deepEqual(root.moves, []);
-		assert.equal(anchorMove(root), null, 'so the card shows the root FEN');
 		assert.deepEqual(root.children.map(sans), ['a b', 'p q']);
 		assert.deepEqual(
 			root.children.map((child) => child.depth),
@@ -169,41 +172,211 @@ describe('buildSegments', () => {
 	});
 });
 
-describe('anchorMove', () => {
-	it('shows the trunk where it hands over', () => {
-		const root = buildSegments(tree())!;
+it('previews plies by hover and arrow keys without leaving the map card', async (t) => {
+	const dom = installDom();
+	// The renderer and its browser dependencies detect the DOM on import.
+	const { createRoot } = await import('react-dom/client');
+	const { act } = await import('react-dom/test-utils');
+	const { MoveMap } = await import('../src/components/react/MoveMap');
+	const root = createRoot(document.getElementById('root')!);
 
-		assert.equal(anchorMove(root)?.san, 'b');
+	t.after(async () => {
+		await act(async () => root.unmount());
+		closeDom(dom);
 	});
 
-	it('shows every card where its own run of moves arrives', () => {
-		const root = buildSegments(tree())!;
+	const rootFEN =
+		'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 0 7';
+	const play = (...moves: string[]) => {
+		const chess = new Chess(rootFEN);
 
-		// The last move, not the first: a card that forks shows the position its
-		// children branch from, and a card that ends a line shows how it ends.
-		assert.deepEqual(
-			root.children.map((child) => anchorMove(child)?.san),
-			['d', 'x1', 'z1']
+		return moves.map((san) => ({
+			...chess.move(san)!,
+			moveId: san,
+			variants: [],
+			shapes: [],
+			comment: null,
+		}));
+	};
+	const moves = play('e5', 'Nf3', 'Nc6');
+	const sicilian = play('c5', 'Nc3');
+	let exported: JsonCanvas | undefined;
+
+	await act(async () => {
+		root.render(
+			createElement(MoveMap, {
+				scope: createModalScope(document),
+				tree: { moves, rootVariants: [va('r1', '', sicilian)] },
+				rootFEN,
+				title: null,
+				mergedSources: [moves, sicilian].map((line) => ({
+					repertoireId: line[0].moveId,
+					title: null,
+					moveIds: line.map((move) => move.moveId),
+				})),
+				currentMoveId: 'Nf3',
+				firstPlayer: 'b',
+				initialMoveNumber: 7,
+				userColor: 'b',
+				boardColor: 'blue',
+				loadStats: async () => ({}),
+				onSelectMove: () => undefined,
+				onSelectSources: () => undefined,
+				onExport: async (canvas) => {
+					exported = canvas;
+					return '';
+				},
+			})
 		);
 	});
 
-	it('shows a fork the position its children branch from', () => {
-		const root = buildSegments(tree())!;
-		const x1 = root.children[1];
-
-		// x1's children are x2 and y1 y2, both of which follow x1.
-		assert.equal(anchorMove(x1)?.san, 'x1');
-		assert.deepEqual(
-			x1.children.map((child) => anchorMove(child)?.san),
-			['x2', 'y2']
+	const cardAt = (position: string) => {
+		const button = [...document.querySelectorAll('.cs-map-source-button')].find(
+			(button) => button.textContent?.endsWith(`(${position})`)
 		);
-	});
+		assert.ok(button, position);
 
-	it('shows a repertoire with no branches its last move', () => {
-		const root = buildSegments(mainline(mv('a'), mv('b'), mv('c')))!;
+		return button.closest('.cs-map-card')!;
+	};
+	const preview = (card: Element) =>
+		Array.from(
+			card.querySelectorAll('.cs-map-move[aria-current="true"]'),
+			(move) => move.textContent
+		);
+	const pieces = (card: Element, ...squares: string[]) => {
+		const cells = card.querySelectorAll('.cs-map-square');
 
-		assert.equal(anchorMove(root)?.san, 'c');
-	});
+		return squares.map(([file, rank]) => {
+			const index = (Number(rank) - 1) * 8 + 'hgfedcba'.indexOf(file);
+
+			return cells[index].firstElementChild?.className ?? null;
+		});
+	};
+	const start = cardAt('Starting position');
+	const openGame = cardAt('After 7... e5');
+	const sicilianCard = cardAt('After 7... c5');
+
+	assert.deepEqual(preview(start), []);
+	assert.deepEqual(preview(openGame), ['e5']);
+	assert.deepEqual(preview(sicilianCard), ['c5']);
+	assert.deepEqual(pieces(start, 'e7', 'c5'), ['pawn black', null]);
+	assert.deepEqual(pieces(openGame, 'e5', 'f3'), ['pawn black', null]);
+	assert.deepEqual(pieces(sicilianCard, 'c5', 'c3'), ['pawn black', null]);
+
+	const moveButton = (card: Element, san: string) => {
+		const button = [...card.querySelectorAll('.cs-map-move')].find(
+			(move) => move.textContent === san
+		);
+		assert.ok(button, san);
+
+		return button;
+	};
+	const pointAt = (from: Element, to: Element, pointerType = 'mouse') =>
+		act(() => {
+			from.dispatchEvent(
+				new window.PointerEvent('pointerout', {
+					bubbles: true,
+					relatedTarget: to,
+					pointerType,
+				})
+			);
+			to.dispatchEvent(
+				new window.PointerEvent('pointerover', {
+					bubbles: true,
+					relatedTarget: from,
+					pointerType,
+				})
+			);
+		});
+	const e5 = moveButton(openGame, 'e5');
+	const nf3 = moveButton(openGame, 'Nf3');
+	const nc3 = moveButton(sicilianCard, 'Nc3');
+	const sheet = openGame.querySelector('.cs-map-sheet')!;
+	const moveNumber = sheet.querySelector('.cs-map-sheet-number')!;
+	const toolbar = document.querySelector('.cs-map-toolbar')!;
+
+	pointAt(openGame, nf3, 'touch');
+	assert.deepEqual(pieces(openGame, 'g1', 'f3'), ['knight white', null]);
+
+	pointAt(toolbar, nf3);
+	assert.deepEqual(pieces(openGame, 'e5', 'g1', 'f3'), [
+		'pawn black',
+		null,
+		'knight white',
+	]);
+	assert.deepEqual(pieces(sicilianCard, 'c5', 'c3'), ['pawn black', null]);
+	assert.deepEqual(pieces(start, 'e7', 'c5'), ['pawn black', null]);
+
+	pointAt(nf3, moveNumber);
+	assert.deepEqual(pieces(openGame, 'g1', 'f3'), [null, 'knight white']);
+
+	pointAt(moveNumber, e5);
+	assert.deepEqual(pieces(openGame, 'g1', 'f3'), ['knight white', null]);
+
+	pointAt(e5, nf3);
+	pointAt(nf3, sheet);
+	assert.deepEqual(pieces(openGame, 'g1', 'f3'), [null, 'knight white']);
+
+	const exportButton = document.querySelector<HTMLButtonElement>(
+		'[title="Export as an Obsidian canvas"]'
+	)!;
+	await act(async () => exportButton.click());
+	assert.ok(exported);
+	assert.deepEqual(
+		Object.fromEntries(
+			exported.nodes.map(({ id, text }) => [id, text.match(/^fen: (.+)$/m)?.[1]])
+		),
+		{ [ROOT_SEGMENT_ID]: rootFEN, e5: moves[0].after, c5: sicilian[0].after }
+	);
+
+	pointAt(sheet, nc3);
+	assert.deepEqual(pieces(openGame, 'e5', 'g1', 'f3'), [
+		'pawn black',
+		'knight white',
+		null,
+	]);
+	assert.deepEqual(pieces(sicilianCard, 'b1', 'c3'), [null, 'knight white']);
+
+	const thumbnail = sicilianCard.querySelector('.cs-map-source-button')!;
+	pointAt(nc3, thumbnail);
+	assert.deepEqual(pieces(sicilianCard, 'c5', 'b1', 'c3'), [
+		'pawn black',
+		'knight white',
+		null,
+	]);
+
+	const pressArrow = (key: 'ArrowLeft' | 'ArrowRight') =>
+		act(() => {
+			document.body.dispatchEvent(
+				new window.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+			);
+		});
+
+	pressArrow('ArrowLeft');
+	assert.deepEqual(preview(sicilianCard), ['c5']);
+	pressArrow('ArrowRight');
+	assert.deepEqual(pieces(sicilianCard, 'b1', 'c3'), [null, 'knight white']);
+	pressArrow('ArrowRight');
+	assert.deepEqual(preview(sicilianCard), ['Nc3']);
+	assert.deepEqual(preview(openGame), ['e5']);
+
+	pointAt(thumbnail, nf3);
+	assert.deepEqual(preview(sicilianCard), ['c5']);
+	pressArrow('ArrowRight');
+	assert.deepEqual(pieces(openGame, 'f3', 'b8', 'c6'), [
+		'knight white',
+		null,
+		'knight black',
+	]);
+	assert.deepEqual(preview(openGame), ['Nc6']);
+	pressArrow('ArrowLeft');
+	assert.deepEqual(preview(openGame), ['Nf3']);
+	pressArrow('ArrowLeft');
+	assert.deepEqual(preview(openGame), ['e5']);
+
+	pointAt(nf3, toolbar);
+	pressArrow('ArrowRight');
+	assert.deepEqual(preview(openGame), ['e5']);
 });
 
 describe('flattenSegments', () => {

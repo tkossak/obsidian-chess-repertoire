@@ -13,9 +13,16 @@ import {
 	ChessRepertoireDrillData,
 	ChessRepertoireFileData,
 	ChessRepertoireMove,
+	MergedRepertoireSource,
+	MergedSourceLine,
 	MoveDrillStats,
 	Variant,
 } from 'src/lib/storage';
+
+interface MergeInput {
+	repertoireId: string;
+	repertoire: ChessRepertoireFileData;
+}
 
 export interface MergeResult {
 	repertoire: ChessRepertoireFileData;
@@ -52,14 +59,21 @@ const fillAnnotations = (
  * Copies a move and everything under it, so the merged repertoire never shares
  * objects with the repertoires it was built from.
  */
-const cloneMove = (move: ChessRepertoireMove): ChessRepertoireMove => ({
-	...move,
-	shapes: [...(move.shapes ?? [])],
-	variants: (move.variants ?? []).map((variant) => ({
-		...variant,
-		moves: variant.moves.map(cloneMove),
-	})),
-});
+const cloneMove = (
+	move: ChessRepertoireMove,
+	sourceMoveIds: string[]
+): ChessRepertoireMove => {
+	sourceMoveIds.push(move.moveId);
+
+	return {
+		...move,
+		shapes: [...(move.shapes ?? [])],
+		variants: (move.variants ?? []).map((variant) => ({
+			...variant,
+			moves: variant.moves.map((child) => cloneMove(child, sourceMoveIds)),
+		})),
+	};
+};
 
 /**
  * Grafts `source`'s continuations onto `target`, position by position.
@@ -82,7 +96,9 @@ const graft = (
 	target: MoveTree,
 	source: MoveTree,
 	targetAfter: ChessRepertoireMove | null,
-	sourceAfter: ChessRepertoireMove | null
+	sourceAfter: ChessRepertoireMove | null,
+	sourceLine: MergedSourceLine | undefined,
+	sourceMoveIds: string[]
 ): void => {
 	const at = targetAfter?.moveId ?? null;
 	const targetReplies = getReplies(target, at);
@@ -96,12 +112,24 @@ const graft = (
 
 		if (existing) {
 			fillAnnotations(existing, reply);
-			graft(target, source, existing, reply);
+
+			// A shared move keeps the target's id, not the source's.
+			sourceMoveIds.push(existing.moveId);
+			if (sourceLine) {
+				if (reply === source.moves[0])
+					sourceLine.firstMoveId = existing.moveId;
+				if (reply === source.moves[source.moves.length - 1])
+					sourceLine.lastMoveId = existing.moveId;
+			}
+
+			graft(target, source, existing, reply, sourceLine, sourceMoveIds);
 
 			continue;
 		}
 
-		const line = [reply, ...restOfLine(source, reply)].map(cloneMove);
+		const line = [reply, ...restOfLine(source, reply)].map((move) =>
+			cloneMove(move, sourceMoveIds)
+		);
 		const into = carriesOn ? lineOf(target, targetAfter) : null;
 
 		if (into) {
@@ -153,17 +181,28 @@ const restOfLine = (
 	}
 };
 
-/** Titles of the repertoires that went in, as one line. */
-const mergeTitles = (repertoires: ChessRepertoireFileData[]): string | null => {
-	const titles = [
-		...new Set(
-			repertoires
-				.map((repertoire) => repertoire.header?.title?.trim())
-				.filter((title): title is string => !!title)
-		),
-	];
+const captureSource = ({ repertoireId, repertoire }: MergeInput) => {
+	const title = repertoire.header?.title?.trim() || null;
+	const first = repertoire.moves[0];
+	const source: MergedRepertoireSource = { repertoireId, title, moveIds: [] };
+	const line = first
+		? {
+				firstMoveId: first.moveId,
+				lastMoveId: repertoire.moves[repertoire.moves.length - 1].moveId,
+				title,
+		  }
+		: undefined;
 
-	return titles.length ? titles.join(' + ') : null;
+	return { source, line };
+};
+
+/** Titles of the repertoires that went in, as one line. */
+const mergeTitles = (sources: MergedRepertoireSource[]): string | null => {
+	const titles = new Set<string>();
+
+	for (const { title } of sources) if (title) titles.add(title);
+
+	return titles.size ? [...titles].join(' + ') : null;
 };
 
 /**
@@ -211,36 +250,45 @@ const findJoin = (
  * merge.
  */
 export const mergeRepertoires = (
-	repertoires: ChessRepertoireFileData[],
+	inputs: MergeInput[],
 	version: string
 ): MergeResult => {
-	const [first, ...rest] = repertoires;
+	const [base, ...rest] = inputs;
+	const first = base.repertoire;
+	const { source: firstSource, line: firstLine } = captureSource(base);
 	const trunk: MoveTree = {
-		moves: first.moves.map(cloneMove),
+		moves: first.moves.map((move) => cloneMove(move, firstSource.moveIds)),
 		rootVariants: first.rootVariants.map((variant) => ({
 			...variant,
-			moves: variant.moves.map(cloneMove),
+			moves: variant.moves.map((move) => cloneMove(move, firstSource.moveIds)),
 		})),
 	};
 
-	const merged = [first];
+	const mergedSources = [firstSource];
+	const mergedLines = firstLine ? [firstLine] : [];
+	let playerColor = first.playerColor;
 	let pending = rest;
 
 	for (let joinedAny = true; joinedAny && pending.length; ) {
-		const waiting: ChessRepertoireFileData[] = [];
+		const waiting: MergeInput[] = [];
 
 		joinedAny = false;
 
-		for (const repertoire of pending) {
+		for (const input of pending) {
+			const { repertoire } = input;
 			const join = findJoin(trunk, first.rootFEN, repertoire.rootFEN);
 
 			if (join === undefined) {
-				waiting.push(repertoire);
+				waiting.push(input);
 				continue;
 			}
 
-			graft(trunk, repertoire, join, null);
-			merged.push(repertoire);
+			const { source, line } = captureSource(input);
+
+			graft(trunk, repertoire, join, null, line, source.moveIds);
+			if (line) mergedLines.push(line);
+			mergedSources.push(source);
+			playerColor ||= repertoire.playerColor;
 			joinedAny = true;
 		}
 
@@ -250,12 +298,13 @@ export const mergeRepertoires = (
 	return {
 		repertoire: {
 			version,
-			header: { title: mergeTitles(merged) },
+			header: { title: mergeTitles(mergedSources) },
+			mergedLines,
+			mergedSources,
 			moves: trunk.moves,
 			rootVariants: trunk.rootVariants,
 			rootFEN: first.rootFEN,
-			playerColor: merged.find((repertoire) => repertoire.playerColor)
-				?.playerColor,
+			playerColor,
 		},
 		skipped: pending.length,
 	};

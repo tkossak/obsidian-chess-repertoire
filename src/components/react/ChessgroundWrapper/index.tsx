@@ -14,6 +14,32 @@ import {
 } from 'src/lib/chess-logic';
 import { PromotionPicker } from './PromotionPicker';
 
+// Match Chess.com's effective opacity and shaft width. Chessground stores
+// widths in units of 1/64 of a square.
+const arrowOpacity = 0.64;
+const lineWidth = 0.22 * 64;
+const arrowBrushes = {
+	yellow: { key: 'cc-y', color: '#ffaa00', opacity: arrowOpacity, lineWidth },
+	red: { key: 'cc-r', color: '#f8553f', opacity: arrowOpacity, lineWidth },
+	blue: { key: 'cc-b', color: '#48c1f9', opacity: arrowOpacity, lineWidth },
+	green: { key: 'cc-g', color: '#9fcf3f', opacity: arrowOpacity, lineWidth },
+};
+
+function setRightDragBrush(state: Api['state'], event: MouseEvent) {
+	if (event.button !== 2) return;
+
+	const drawing = state.drawable.current;
+	if (!drawing) return;
+
+	drawing.brush = event.altKey
+		? 'blue'
+		: event.ctrlKey
+		? 'red'
+		: event.shiftKey
+		? 'green'
+		: 'yellow';
+}
+
 export interface ChessgroundProps {
 	api: Api | null;
 	setApi: React.Dispatch<React.SetStateAction<Api>>;
@@ -73,42 +99,66 @@ export const ChessgroundWrapper = React.memo(
 		useEffect(() => {
 			if (!ref.current || api) return;
 
-			setApi(
-				ChessgroundApi(ref.current, {
-					fen: chess.fen(),
-					animation: { enabled: true, duration: 100 },
-					check: chess.isCheck(),
-					movable: {
-						free: false,
-						color: toColor(chess),
-						dests: toDests(chess),
+			const ground = ChessgroundApi(ref.current, {
+				fen: chess.fen(),
+				animation: { enabled: true, duration: 100 },
+				check: chess.isCheck(),
+				movable: {
+					free: false,
+					color: toColor(chess),
+					dests: toDests(chess),
+				},
+				highlight: {
+					check: true,
+				},
+				drawable: {
+					brushes: arrowBrushes,
+					// Chessground erases the drawn shapes on any left click and
+					// reports that through onChange, which for a repertoire means
+					// clicking a piece to move it wipes the arrows saved against
+					// the move you are on - and autosave commits the loss. Off,
+					// the erase is left to clicks on an empty square or an enemy
+					// piece, and picking up your own piece keeps them.
+					eraseOnClick: false,
+					// Copied, not passed on. This is chessground's own array and
+					// it goes on mutating it, while the state it is handed to
+					// freezes whatever it is given. Freezing it means the next
+					// arrow's `shapes.push` throws - inside chessground's `end`,
+					// before it releases the arrow, which then follows the mouse
+					// around for ever.
+					onChange: (shapes) => {
+						setShapes([...shapes]);
 					},
-					highlight: {
-						check: true,
+				},
+				turnColor: toColor(chess),
+				...config,
+				events: {
+					...config.events,
+					insert: (elements) => {
+						// Chessground starts the preview on this element before us.
+						// It replaces the element when the board is flipped.
+						elements.board.addEventListener('mousedown', (event) => {
+							setRightDragBrush(ground.state, event);
+						});
+						config.events?.insert?.(elements);
 					},
-					drawable: {
-						// Chessground erases the drawn shapes on any left click and
-						// reports that through onChange, which for a repertoire means
-						// clicking a piece to move it wipes the arrows saved against
-						// the move you are on - and autosave commits the loss. Off,
-						// the erase is left to clicks on an empty square or an enemy
-						// piece, and picking up your own piece keeps them.
-						eraseOnClick: false,
-						// Copied, not passed on. This is chessground's own array and
-						// it goes on mutating it, while the state it is handed to
-						// freezes whatever it is given. Freezing it means the next
-						// arrow's `shapes.push` throws - inside chessground's `end`,
-						// before it releases the arrow, which then follows the mouse
-						// around for ever.
-						onChange: (shapes) => {
-							setShapes([...shapes]);
-						},
-					},
-					turnColor: toColor(chess),
-					...config,
-				})
-			);
+				},
+			});
+			setApi(ground);
 		}, [api, chess, config, setApi, setShapes]);
+
+		useEffect(() => {
+			if (!api) return;
+
+			// Chess.com uses the keys held at release. Pick the brush before
+			// Chessground's document listener commits the shape.
+			const doc = api.state.dom.elements.board.ownerDocument;
+			const onRelease = (event: MouseEvent) =>
+				setRightDragBrush(api.state, event);
+			doc.addEventListener('mouseup', onRelease, true);
+
+			return () => doc.removeEventListener('mouseup', onRelease, true);
+		}, [api]);
 
 		// Orientation and coordinates, which the board does not derive itself.
 		// Its own effect, or every render of the widget re-applied them.

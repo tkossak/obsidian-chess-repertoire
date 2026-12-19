@@ -1,6 +1,7 @@
 import esbuild from 'esbuild';
 import { builtinModules } from 'node:module';
 import process from 'process';
+import { chessgroundPatch } from './chessground-patch.mjs';
 import { renameStyles } from './rename-styles.mjs';
 import { stockfishPatch } from './stockfish-patch.mjs';
 
@@ -45,7 +46,7 @@ const context = await esbuild.context({
 	sourcemap: prod ? false : 'inline',
 	treeShaking: true,
 	outfile: 'main.js',
-	plugins: [renameStyles, stockfishPatch],
+	plugins: [chessgroundPatch, renameStyles, stockfishPatch],
 });
 
 if (prod) {

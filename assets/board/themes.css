@@ -54,6 +54,21 @@
 	background-size: 25% 25%;
 }
 
+/* Arrows already carry their own opacity; don't dim them again at layer level. */
+.chess-repertoire .cs-board .cg-shapes {
+	opacity: 1;
+}
+
+/* Keep Chessground's original layer dimming for circles. */
+.chess-repertoire .cs-board .cg-shapes > g > circle {
+	filter: opacity(0.6);
+}
+
+/* Arrows emerge behind their source piece without covering less of the target. */
+.chess-repertoire .cs-board piece.cs-arrow-origin:not(.anim, .dragging, .fading) {
+	z-index: 3;
+}
+
 /* Square highlights */
 
 .chess-repertoire .cs-board cg-board square.last-move {

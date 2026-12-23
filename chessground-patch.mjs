@@ -14,13 +14,18 @@ function arrowheadId(drawable, brush) {
     return prefix + brush.key;
 }
 
+// Leave room around the source square's center for incoming arrowheads.
+const arrowTailInset = 0.36;
+
 function renderArrow(brush, orig, dest, current, shorten, bounds, drawable) {
     const markerEnd = 'url(#' + arrowheadId(drawable, brush) + ')';`;
-const knightArrow = `
+const arrowGeometry = `
     const files = Math.abs(dest[0] - orig[0]), ranks = Math.abs(dest[1] - orig[1]);
     if ((files === 2 && ranks === 1) || (files === 1 && ranks === 2)) {
         const [x1, y1] = pos2user(orig, bounds), [x2, y2] = pos2user(dest, bounds);
         const bendX = files === 2 ? x2 : x1, bendY = files === 2 ? y1 : y2;
+        const startX = x1 + (bendX - x1) * (arrowTailInset / 2);
+        const startY = y1 + (bendY - y1) * (arrowTailInset / 2);
         const margin = arrowMargin(shorten && !current);
         const endX = x2 - Math.sign(x2 - bendX) * margin;
         const endY = y2 - Math.sign(y2 - bendY) * margin;
@@ -30,20 +35,31 @@ const knightArrow = `
             'marker-end': markerEnd,
             opacity: opacity(brush, current),
             fill: 'none',
-            points: x1 + ',' + y1 + ' ' + bendX + ',' + bendY + ' ' + endX + ',' + endY,
+            points: startX + ',' + startY + ' ' + bendX + ',' + bendY + ' ' + endX + ',' + endY,
         });
-    }`;
+    }
+    const startFraction = arrowTailInset / Math.hypot(files, ranks);`;
 
 const replacements = [
 	[
 		'function renderArrow(brush, orig, dest, current, shorten, bounds) {',
-		scopedArrowStart + knightArrow,
+		scopedArrowStart + arrowGeometry,
 	],
 	[
 		'current, (arrowDests.get(shape.dest) || 0) > 1, bounds);',
 		'current, (arrowDests.get(shape.dest) || 0) > 1, bounds, state.drawable);',
 	],
-	["'marker-end': 'url(#arrowhead-' + brush.key + ')'", "'marker-end': markerEnd"],
+	[
+		`        'stroke-linecap': 'round',
+        'marker-end': 'url(#arrowhead-' + brush.key + ')',
+        opacity: opacity(brush, current),
+        x1: a[0],
+        y1: a[1],`,
+		`        'marker-end': markerEnd,
+        opacity: opacity(brush, current),
+        x1: a[0] + dx * startFraction,
+        y1: a[1] + dy * startFraction,`,
+	],
 	[
 		'defsEl.appendChild(renderMarker(brush));',
 		'defsEl.appendChild(renderMarker(brush, d));',

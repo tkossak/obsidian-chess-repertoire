@@ -248,6 +248,37 @@ describe('drawing arrows on the board', () => {
 		assert.equal(Object.isFrozen(board.state.drawable.shapes), false);
 	});
 
+	it('leaves room for an arrowhead where two arrows meet on h5', async () => {
+		await board.drawArrow([4, 4], [7, 4]); // e5 to h5.
+		await board.drawArrow([7, 4], [7, 7]); // h5 to h8.
+
+		const { document } = dom.window;
+		const [incoming, outgoing] = document.querySelectorAll('.cg-shapes > g > line');
+		const head = document.querySelector('.cg-shapes marker');
+		assert.ok(incoming && outgoing && head);
+
+		const headTop =
+			Number(incoming.getAttribute('y2')) -
+			Number(head.getAttribute('refY')) *
+				Number(incoming.getAttribute('stroke-width'));
+		const tailY = Number(outgoing.getAttribute('y1'));
+		const cap = outgoing.getAttribute('stroke-linecap') ?? 'butt';
+		const capExtension =
+			cap === 'butt' ? 0 : Number(outgoing.getAttribute('stroke-width')) / 2;
+		assert.ok(tailY + capExtension < headTop, 'the outgoing tail clears the incoming head');
+	});
+
+	it('keeps adjacent arrows pointing toward their shared destination', async () => {
+		await board.drawArrow([6, 6], [6, 7]); // g7 to g8.
+		await board.drawArrow([7, 6], [6, 7]); // h7 to g8.
+
+		const [up, diagonal] = dom.window.document.querySelectorAll('.cg-shapes > g > line');
+		assert.ok(up && diagonal);
+		assert.ok(Number(up.getAttribute('y1')) > Number(up.getAttribute('y2')));
+		assert.ok(Number(diagonal.getAttribute('x1')) > Number(diagonal.getAttribute('x2')));
+		assert.ok(Number(diagonal.getAttribute('y1')) > Number(diagonal.getAttribute('y2')));
+	});
+
 	it('draws knight arrows with the longer leg first and a head on the short leg', async () => {
 		await board.drawArrow([3, 3], [2, 5]); // d4 to c6: up, then left.
 		await board.drawArrow([4, 3], [6, 2]); // e4 to g3: right, then down.
@@ -267,11 +298,15 @@ describe('drawing arrows on the board', () => {
 		});
 
 		// In the SVG, the center of the board is (0, 0) and each square is 1 unit wide.
-		assert.deepEqual(upThenLeft.slice(0, 4), [-0.5, 0.5, -0.5, -1.5]);
+		assert.equal(upThenLeft[0], -0.5);
+		assert.ok(upThenLeft[1] > -0.5 && upThenLeft[1] < 0.5);
+		assert.deepEqual(upThenLeft.slice(2, 4), [-0.5, -1.5]);
 		assert.equal(upThenLeft[5], -1.5);
 		assert.ok(upThenLeft[4] > -2 && upThenLeft[4] < -1);
 
-		assert.deepEqual(rightThenDown.slice(0, 4), [0.5, 0.5, 2.5, 0.5]);
+		assert.ok(rightThenDown[0] > 0.5 && rightThenDown[0] < 1.5);
+		assert.equal(rightThenDown[1], 0.5);
+		assert.deepEqual(rightThenDown.slice(2, 4), [2.5, 0.5]);
 		assert.equal(rightThenDown[4], 2.5);
 		assert.ok(rightThenDown[5] > 1 && rightThenDown[5] < 2);
 	});

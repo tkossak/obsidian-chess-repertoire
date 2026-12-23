@@ -8,6 +8,11 @@ export class ChessStringModal extends Modal {
 	constructor(app: App, onSubmit: (pgn: string) => void) {
 		super(app);
 		this.onSubmit = onSubmit;
+
+		this.scope.register(['Ctrl'], 'Enter', () => {
+			this.submit();
+			return false;
+		});
 	}
 
 	onOpen() {
@@ -29,11 +34,14 @@ export class ChessStringModal extends Modal {
 			btn
 				.setButtonText('Submit')
 				.setCta()
-				.onClick(() => {
-					this.close();
-					this.onSubmit(this.chessString);
-				})
+				.setTooltip('Ctrl+Enter')
+				.onClick(() => this.submit())
 		);
+	}
+
+	private submit() {
+		this.close();
+		this.onSubmit(this.chessString);
 	}
 
 	onClose() {

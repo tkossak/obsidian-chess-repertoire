@@ -246,7 +246,7 @@ const MapCard = ({
 	onMoveClick: (moveId: string) => void;
 	onFollow: (segmentId: string) => void;
 }) => {
-	const { moves } = segment;
+	const { moves, children } = segment;
 	const [previewIndex, setPreviewIndex] = useState(0);
 	const previewMove = moves[previewIndex];
 	const board = (
@@ -254,6 +254,7 @@ const MapCard = ({
 			fen={previewMove?.after ?? rootFEN}
 			flipped={flipped}
 			boardColor={boardColor}
+			arrow={previewMove ?? children[0]?.moves[0]}
 		/>
 	);
 
@@ -284,56 +285,58 @@ const MapCard = ({
 				<span className="cs-map-card-count">{countLabel(segment)}</span>
 			</div>
 
-			{sourceButton ? (
-				<div className="cs-map-thumbnail">
-					{sourceButton}
-					{board}
-				</div>
-			) : (
-				board
-			)}
+			<div className="cs-map-sheet">
+				{sourceButton ? (
+					<div className="cs-map-thumbnail">
+						{sourceButton}
+						{board}
+					</div>
+				) : (
+					board
+				)}
 
-			<div
-				className="cs-map-sheet"
-				onPointerLeave={({ pointerType }) => {
-					if (pointerType !== 'touch') setPreviewIndex(0);
-				}}
-			>
-				{rows.map((row) => (
-					<React.Fragment key={row.number}>
-						<span className="cs-map-sheet-number">{row.number}.</span>
-						{[row.white, row.black].map((move) =>
-							move ? (
-								<span className="cs-map-cell" key={move.moveId}>
-									<button
-										className={`cs-map-move${
-											excluded.has(move.moveId) ? ' is-undrilled' : ''
-										}`}
-										aria-current={move === previewMove || undefined}
-										title="Show this move on the board"
-										onPointerEnter={({ pointerType }) => {
-											if (pointerType !== 'touch')
-												setPreviewIndex(moves.indexOf(move));
-										}}
-										onClick={() => onMoveClick(move.moveId)}
-									>
-										{move.san}
-										<MoveMarks move={move} isDraw={drawn.has(move.moveId)} />
-									</button>
-									<TranspositionMark
-										elsewhere={transpositions.get(move.moveId)}
-										onFollow={onFollow}
-									/>
-								</span>
-							) : (
-								// A row holds at least one move, so a single gap key is enough.
-								<span key="gap" className="cs-map-sheet-gap" aria-hidden="true">
-									{'\u2026'}
-								</span>
-							)
-						)}
-					</React.Fragment>
-				))}
+				<div
+					className="cs-map-sheet-moves"
+					onPointerLeave={({ pointerType }) => {
+						if (pointerType !== 'touch') setPreviewIndex(0);
+					}}
+				>
+					{rows.map((row) => (
+						<React.Fragment key={row.number}>
+							<span className="cs-map-sheet-number">{row.number}.</span>
+							{[row.white, row.black].map((move) =>
+								move ? (
+									<span className="cs-map-cell" key={move.moveId}>
+										<button
+											className={`cs-map-move${
+												excluded.has(move.moveId) ? ' is-undrilled' : ''
+											}`}
+											aria-current={move === previewMove || undefined}
+											title="Show this move on the board"
+											onPointerEnter={({ pointerType }) => {
+												if (pointerType !== 'touch')
+													setPreviewIndex(moves.indexOf(move));
+											}}
+											onClick={() => onMoveClick(move.moveId)}
+										>
+											{move.san}
+											<MoveMarks move={move} isDraw={drawn.has(move.moveId)} />
+										</button>
+										<TranspositionMark
+											elsewhere={transpositions.get(move.moveId)}
+											onFollow={onFollow}
+										/>
+									</span>
+								) : (
+									// A row holds at least one move, so a single gap key is enough.
+									<span key="gap" className="cs-map-sheet-gap" aria-hidden="true">
+										{'\u2026'}
+									</span>
+								)
+							)}
+						</React.Fragment>
+					))}
+				</div>
 			</div>
 
 			{state.isHole && (

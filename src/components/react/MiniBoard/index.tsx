@@ -1,9 +1,58 @@
+import type { Move, Square } from 'chess.js';
 import * as React from 'react';
 import { useMemo } from 'react';
 import { BoardColor } from 'src/components/obsidian/SettingsTab';
 import { fenToBoard } from 'src/lib/move-map';
 
 const FILES = 'abcdefgh';
+
+type BoardArrow = Pick<Move, 'from' | 'to'>;
+
+const squareCenter = (square: Square, flipped: boolean): [number, number] => {
+	const file = FILES.indexOf(square[0]);
+	const rank = Number(square[1]);
+
+	return flipped ? [7.5 - file, rank - 0.5] : [file + 0.5, 8.5 - rank];
+};
+
+const MoveArrow = ({
+	arrow: { from, to },
+	flipped,
+}: {
+	arrow: BoardArrow;
+	flipped: boolean;
+}) => {
+	const [x1, y1] = squareCenter(from, flipped);
+	const [x2, y2] = squareCenter(to, flipped);
+	const dx = x2 - x1;
+	const dy = y2 - y1;
+	const length = Math.hypot(dx, dy);
+	const unitX = dx / length;
+	const unitY = dy / length;
+	const headX = x2 - 0.35 * unitX;
+	const headY = y2 - 0.35 * unitY;
+	const wingX = 0.26 * unitY;
+	const wingY = 0.26 * unitX;
+
+	return (
+		<svg className="cs-map-board-arrow" viewBox="0 0 8 8">
+			<line
+				x1={x1}
+				y1={y1}
+				x2={headX}
+				y2={headY}
+				stroke="currentColor"
+				strokeWidth="0.22"
+			/>
+			<polygon
+				points={`${x2},${y2} ${headX - wingX},${headY + wingY} ${
+					headX + wingX
+				},${headY - wingY}`}
+				fill="currentColor"
+			/>
+		</svg>
+	);
+};
 
 /** FEN letter to the role name chessground keys its sprites by. */
 export const ROLES: Record<string, string> = {
@@ -31,6 +80,7 @@ export interface MiniBoardProps {
 	fen: string;
 	flipped: boolean;
 	boardColor: BoardColor;
+	arrow?: BoardArrow;
 	/** Board edge in px. Left off, it fills whatever box it is put in. */
 	size?: number;
 }
@@ -46,6 +96,7 @@ export const MiniBoard = ({
 	fen,
 	flipped,
 	boardColor,
+	arrow,
 	size,
 }: MiniBoardProps) => {
 	// Flattened to sixty-four squares, each carrying its own name. Naming them
@@ -89,6 +140,7 @@ export const MiniBoard = ({
 						)}
 					</div>
 				))}
+				{arrow && <MoveArrow arrow={arrow} flipped={flipped} />}
 			</div>
 		</div>
 	);

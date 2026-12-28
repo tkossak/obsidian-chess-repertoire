@@ -172,7 +172,7 @@ describe('buildSegments', () => {
 	});
 });
 
-it('previews plies by hover and arrow keys without leaving the map card', async (t) => {
+it('shows move arrows and previews plies by hover and arrow keys', async (t) => {
 	const dom = installDom();
 	// The renderer and its browser dependencies detect the DOM on import.
 	const { createRoot } = await import('react-dom/client');
@@ -252,10 +252,28 @@ it('previews plies by hover and arrow keys without leaving the map card', async 
 			return cells[index].firstElementChild?.className ?? null;
 		});
 	};
+	const arrows = (card: Element) =>
+		Array.from(card.querySelectorAll('.cs-map-board-arrow'), (arrow) => {
+			const shaft = arrow.querySelector('line')!;
+			const head = arrow.querySelector('polygon')!;
+
+			return [
+				Number(shaft.getAttribute('x1')),
+				Number(shaft.getAttribute('y1')),
+				...head.getAttribute('points')!.split(/[\s,]+/, 2).map(Number),
+			];
+		});
 	const start = cardAt('Starting position');
 	const openGame = cardAt('After 7... e5');
 	const sicilianCard = cardAt('After 7... c5');
+	const e5Arrow = [[3.5, 6.5, 3.5, 4.5]];
+	const c5Arrow = [[5.5, 6.5, 5.5, 4.5]];
+	const nf3Arrow = [[1.5, 0.5, 2.5, 2.5]];
+	const nc3Arrow = [[6.5, 0.5, 5.5, 2.5]];
 
+	assert.deepEqual(arrows(start), e5Arrow);
+	assert.deepEqual(arrows(openGame), e5Arrow);
+	assert.deepEqual(arrows(sicilianCard), c5Arrow);
 	assert.deepEqual(preview(start), []);
 	assert.deepEqual(preview(openGame), ['e5']);
 	assert.deepEqual(preview(sicilianCard), ['c5']);
@@ -288,17 +306,21 @@ it('previews plies by hover and arrow keys without leaving the map card', async 
 				})
 			);
 		});
-	const e5 = moveButton(openGame, 'e5');
 	const nf3 = moveButton(openGame, 'Nf3');
+	const nc6 = moveButton(openGame, 'Nc6');
 	const nc3 = moveButton(sicilianCard, 'Nc3');
 	const sheet = openGame.querySelector('.cs-map-sheet')!;
 	const moveNumber = sheet.querySelector('.cs-map-sheet-number')!;
+	const moveList = moveNumber.parentElement!;
 	const toolbar = document.querySelector('.cs-map-toolbar')!;
 
 	pointAt(openGame, nf3, 'touch');
 	assert.deepEqual(pieces(openGame, 'g1', 'f3'), ['knight white', null]);
+	assert.deepEqual(arrows(openGame), e5Arrow);
 
 	pointAt(toolbar, nf3);
+	assert.deepEqual(arrows(openGame), nf3Arrow);
+	assert.deepEqual(arrows(sicilianCard), c5Arrow);
 	assert.deepEqual(pieces(openGame, 'e5', 'g1', 'f3'), [
 		'pawn black',
 		null,
@@ -307,15 +329,16 @@ it('previews plies by hover and arrow keys without leaving the map card', async 
 	assert.deepEqual(pieces(sicilianCard, 'c5', 'c3'), ['pawn black', null]);
 	assert.deepEqual(pieces(start, 'e7', 'c5'), ['pawn black', null]);
 
-	pointAt(nf3, moveNumber);
+	pointAt(nf3, moveList);
+	assert.deepEqual(arrows(openGame), nf3Arrow);
 	assert.deepEqual(pieces(openGame, 'g1', 'f3'), [null, 'knight white']);
 
-	pointAt(moveNumber, e5);
-	assert.deepEqual(pieces(openGame, 'g1', 'f3'), ['knight white', null]);
+	pointAt(moveList, moveNumber);
+	assert.deepEqual(preview(openGame), ['Nf3']);
 
-	pointAt(e5, nf3);
-	pointAt(nf3, sheet);
-	assert.deepEqual(pieces(openGame, 'g1', 'f3'), [null, 'knight white']);
+	pointAt(moveNumber, nc6);
+	assert.deepEqual(preview(openGame), ['Nc6']);
+	assert.deepEqual(pieces(openGame, 'b8', 'c6'), [null, 'knight black']);
 
 	const exportButton = document.querySelector<HTMLButtonElement>(
 		'[title="Export as an Obsidian canvas"]'
@@ -329,7 +352,14 @@ it('previews plies by hover and arrow keys without leaving the map card', async 
 		{ [ROOT_SEGMENT_ID]: rootFEN, e5: moves[0].after, c5: sicilian[0].after }
 	);
 
-	pointAt(sheet, nc3);
+	pointAt(nc6, sheet);
+	assert.deepEqual(arrows(openGame), e5Arrow);
+	assert.deepEqual(pieces(openGame, 'b8', 'c6'), ['knight black', null]);
+
+	pointAt(sheet, nf3);
+	pointAt(nf3, nc3);
+	assert.deepEqual(arrows(openGame), e5Arrow);
+	assert.deepEqual(arrows(sicilianCard), nc3Arrow);
 	assert.deepEqual(pieces(openGame, 'e5', 'g1', 'f3'), [
 		'pawn black',
 		'knight white',
@@ -339,6 +369,7 @@ it('previews plies by hover and arrow keys without leaving the map card', async 
 
 	const thumbnail = sicilianCard.querySelector('.cs-map-source-button')!;
 	pointAt(nc3, thumbnail);
+	assert.deepEqual(arrows(sicilianCard), c5Arrow);
 	assert.deepEqual(pieces(sicilianCard, 'c5', 'b1', 'c3'), [
 		'pawn black',
 		'knight white',
@@ -355,6 +386,7 @@ it('previews plies by hover and arrow keys without leaving the map card', async 
 	pressArrow('ArrowLeft');
 	assert.deepEqual(preview(sicilianCard), ['c5']);
 	pressArrow('ArrowRight');
+	assert.deepEqual(arrows(sicilianCard), nc3Arrow);
 	assert.deepEqual(pieces(sicilianCard, 'b1', 'c3'), [null, 'knight white']);
 	pressArrow('ArrowRight');
 	assert.deepEqual(preview(sicilianCard), ['Nc3']);
@@ -377,6 +409,7 @@ it('previews plies by hover and arrow keys without leaving the map card', async 
 	pointAt(nf3, toolbar);
 	pressArrow('ArrowRight');
 	assert.deepEqual(preview(openGame), ['e5']);
+	assert.deepEqual(arrows(openGame), e5Arrow);
 });
 
 describe('flattenSegments', () => {

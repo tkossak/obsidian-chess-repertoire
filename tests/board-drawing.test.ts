@@ -15,9 +15,14 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
+import { Chess } from 'chess.js';
+import type { Api } from 'chessground/api';
 import { JSDOM } from 'jsdom';
 
+import type { ChessRepertoireFileData } from '../src/lib/storage';
+import { displayMoveInHistory } from '../src/lib/ui-state';
 import { closeDom, installDom } from './stubs/dom';
 
 const BOARD_PX = 512;
@@ -64,7 +69,6 @@ const mountBoard = async (
 	const { createRoot } = await import('react-dom/client');
 	const { act } = await import('react-dom/test-utils');
 	const { useImmerReducer } = await import('use-immer');
-	const { Chess } = await import('chess.js');
 	const { ChessgroundWrapper } = await import(
 		'../src/components/react/ChessgroundWrapper'
 	);
@@ -406,4 +410,95 @@ describe('drawing arrows on the board', () => {
 			]
 		);
 	});
+});
+
+it('keeps the saved Be3 arrow when reselecting the move', async (t) => {
+	// React and Chessground need browser globals at import time.
+	const dom = installDom();
+	const React = await import('react');
+	const { createRoot } = await import('react-dom/client');
+	const { act } = await import('react-dom/test-utils');
+	const { useImmerReducer } = await import('use-immer');
+	const { ChessgroundWrapper } = await import(
+		'../src/components/react/ChessgroundWrapper'
+	);
+
+	const line = new Chess();
+	const repertoire: ChessRepertoireFileData = {
+		version: '0.0.10',
+		header: { title: null },
+		rootFEN: line.fen(),
+		rootVariants: [],
+		moves: ['d4', 'd5', 'Be3', 'Nf6'].map((san) => ({
+			...line.move(san),
+			moveId: san,
+			variants: [],
+			shapes: san === 'Be3' ? [{ orig: 'c1', dest: 'e3', brush: 'yellow' }] : [],
+			comment: null,
+		})),
+	};
+
+	const Harness = () => {
+		const [api, setApi] = React.useState<Api | null>(null);
+		const [chess, setChess] = React.useState(line);
+		const [game, select] = useImmerReducer(
+			(draft, moveId: string) => {
+				if (!api) return;
+
+				displayMoveInHistory(draft, api, setChess, {
+					offset: 0,
+					selectedMoveId: moveId,
+				});
+			},
+			{ repertoire, currentMove: repertoire.moves[3] }
+		);
+
+		return React.createElement(
+			React.Fragment,
+			null,
+			React.createElement(ChessgroundWrapper, {
+				api,
+				setApi,
+				chess,
+				shapes: game.currentMove.shapes,
+				isViewOnly: false,
+				canDraw: true,
+				savesShapes: true,
+				addMoveToHistory: () => assert.fail('navigation played a move'),
+				syncShapes: () => assert.fail('navigation changed the saved arrow'),
+			}),
+			...['Be3', 'Nf6'].map((san) =>
+				React.createElement('button', { key: san, onClick: () => select(san) }, san)
+			)
+		);
+	};
+
+	const host = dom.window.document.getElementById('root');
+	assert.ok(host);
+	const root = createRoot(host);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		closeDom(dom);
+	});
+
+	const clickMove = async (san: string) => {
+		const button = Array.from(host.querySelectorAll('button')).find(
+			(el) => el.textContent === san
+		);
+		assert.ok(button);
+		await act(async () => button.click());
+		await delay(30); // Chessground draws on an animation frame.
+	};
+	const arrow = () => host.querySelector('.cg-shapes g > line[marker-end]');
+
+	await act(async () => root.render(React.createElement(Harness)));
+
+	await clickMove('Be3');
+	assert.ok(arrow(), 'selecting Be3 shows its saved arrow');
+	await clickMove('Be3');
+	assert.ok(arrow(), 'reselecting Be3 keeps its arrow visible');
+	await clickMove('Nf6');
+	assert.equal(arrow(), null, 'the arrow belongs only to Be3');
+	await clickMove('Be3');
+	assert.ok(arrow(), 'returning to Be3 restores its arrow');
 });

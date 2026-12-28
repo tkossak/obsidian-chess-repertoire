@@ -199,7 +199,8 @@ export const ChessgroundWrapper = React.memo(
 			api?.set({ drawable: { enabled: canDraw } });
 		}, [api, canDraw]);
 
-		// Load Shapes.
+		// Loading a FEN clears Chessground's drawings even when the move and
+		// its saved shapes haven't changed. Restore them with the new chess instance.
 		//
 		// Re-run when the board starts or stops saving them, and not only when
 		// they change: an arrow drawn while it was not saving lives in
@@ -211,7 +212,7 @@ export const ChessgroundWrapper = React.memo(
 			if (shapes) {
 				api?.setShapes([...shapes]);
 			}
-		}, [api, savesShapes, shapes]);
+		}, [api, chess, savesShapes, shapes]);
 
 		// Plugin-owned decorations, kept apart from the user's own shapes.
 		useEffect(() => {

@@ -274,7 +274,15 @@ export const PgnViewer = React.memo((props: PgnViewerProps) => {
 	return (
 		<div className="cs-side">
 			<div className="cs-side-header">
-				<span className="cs-side-title">Moves</span>
+				<button
+					type="button"
+					className="cs-side-title"
+					title="Go to the starting position"
+					disabled={isTraining}
+					onClick={controlActions.onFirstButtonClick}
+				>
+					Moves
+				</button>
 				<PlayerColorChip
 					playerColor={playerColor}
 					onPlayerColorChange={onPlayerColorChange}

@@ -157,6 +157,7 @@ showCoordinates: false
 | `showEvaluation`    | `true` \| `false`                            | Show the [evaluation bar](#evaluation-bar). On by default.  |
 | `coordinateColor`   | hex colour, e.g. `"#d08770"`                 | Colour of those labels. Leave unset to follow the theme.    |
 | `boardSize`         | number of pixels                             | Widget width. Written automatically when you drag to resize. |
+| `boardShare`        | fraction between 0 and 1                    | Board's share of the side-by-side space. Saved when you drag the divider. |
 | `viewComments`      | `true` \| `false`                            | Whether the notes panel starts open                          |
 
 ### Where repertoires are stored

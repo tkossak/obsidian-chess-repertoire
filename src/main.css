@@ -105,9 +105,39 @@
  * ------------------------------------------------------------------ */
 
 .chess-repertoire .cs-main {
+	--cs-board-min: 220px;
+	--cs-moves-min: 150px;
+	--cs-divider-width: var(--cs-gap);
+	--cs-panes-width: calc(100% - var(--cs-divider-width));
+
 	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(150px, 0.52fr);
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--cs-gap);
+}
+
+.chess-repertoire .cs-split-divider {
+	display: none;
+	cursor: col-resize;
+	touch-action: none;
+}
+
+.chess-repertoire .cs-side,
+.chess-repertoire .cs-move-pane {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	overflow: hidden;
+}
+
+/* In the stacked layout the move list scrolls without hiding the toolbar. */
+.chess-repertoire .cs-side {
+	max-height: 240px;
+}
+
+@media (pointer: coarse) {
+	.chess-repertoire .cs-main {
+		--cs-divider-width: 24px;
+	}
 }
 
 .chess-repertoire .cs-board-wrap {
@@ -126,6 +156,8 @@
    column. */
 .chess-repertoire .cs-board-row {
 	display: flex;
+	/* The evaluation bar follows the board, even with a taller move list. */
+	align-self: start;
 	gap: 4px;
 	min-width: 0;
 }
@@ -194,14 +226,53 @@
 	will-change: auto;
 }
 
-/* Stack once the widget itself gets narrow, not once the note does. */
-@container (max-width: 470px) {
+/* Switch once the widget, not the note, is wide enough. The toolbar remains
+   the same element on either side, so its focus and buttons stay intact. */
+@container (width > 470px) {
 	.chess-repertoire .cs-main {
-		grid-template-columns: minmax(0, 1fr);
+		/* Preserve the default 1 : 0.52 split until the divider moves. */
+		grid-template-columns:
+			clamp(
+				var(--cs-board-min),
+				calc(var(--cs-panes-width) * var(--cs-board-share, (1 / 1.52))),
+				calc(var(--cs-panes-width) - var(--cs-moves-min))
+			)
+			var(--cs-divider-width) minmax(0, 1fr);
+		grid-template-rows: 1fr auto;
+		grid-template-areas:
+			'board divider moves'
+			'board divider controls';
+		gap: 0;
+	}
+
+	.chess-repertoire .cs-main.is-controls-under-board {
+		grid-template-rows: auto 1fr;
+		grid-template-areas:
+			'board divider moves'
+			'controls divider moves';
+	}
+
+	.chess-repertoire .cs-board-row {
+		grid-area: board;
+	}
+
+	.chess-repertoire .cs-split-divider {
+		display: block;
+		grid-area: divider;
 	}
 
 	.chess-repertoire .cs-side {
-		max-height: 240px;
+		display: contents;
+	}
+
+	.chess-repertoire .cs-move-pane {
+		grid-area: moves;
+		align-self: start;
+	}
+
+	.chess-repertoire .cs-controls {
+		grid-area: controls;
+		align-self: start;
 	}
 }
 
@@ -281,13 +352,6 @@
 /* ------------------------------------------------------------------ *
  * Move list
  * ------------------------------------------------------------------ */
-
-.chess-repertoire .cs-side {
-	display: flex;
-	flex-direction: column;
-	min-height: 0;
-	overflow: hidden;
-}
 
 .chess-repertoire .cs-side-header {
 	display: flex;
@@ -551,7 +615,6 @@
 	align-items: center;
 	justify-content: center;
 	gap: 1px;
-	margin-top: auto;
 	padding-top: 8px;
 	border-top: 1px solid var(--cs-border);
 }

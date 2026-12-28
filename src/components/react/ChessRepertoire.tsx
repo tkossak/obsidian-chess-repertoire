@@ -12,8 +12,16 @@ import {
 	normalizePath,
 } from 'obsidian';
 import * as React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from 'react';
 import { ChessRepertoirePluginSettings } from 'src/components/obsidian/SettingsTab';
+import { findCodeBlocks } from 'src/lib/blocks';
 import { JsonCanvas } from 'src/lib/canvas';
 import { collectDrawnMoveIds } from 'src/lib/chess-logic';
 import {
@@ -152,6 +160,7 @@ export const ChessRepertoire = ({
 		boardOrientation,
 		viewComments,
 		boardSize,
+		boardShare,
 		showCoordinates,
 		showEvaluation,
 		coordinateColor,
@@ -179,19 +188,53 @@ export const ChessRepertoire = ({
 	);
 
 	const rootRef = useRef<HTMLDivElement>(null);
+	const layoutRef = useRef<HTMLDivElement>(null);
+	const boardRowRef = useRef<HTMLDivElement>(null);
+	const movePaneRef = useRef<HTMLDivElement>(null);
+	const splitDragRef = useRef<{
+		move: (clientX: number) => void;
+		save: () => void;
+	} | null>(null);
 	const [width, setWidth] = useState<number | null>(boardSize ?? null);
 
-	// Both of these are read by the stylesheet rather than applied directly:
-	// the width by the shell, the colour by the coordinate labels, which are
-	// chessground's elements and so out of React's reach.
 	const rootStyle = useMemo(() => {
 		const style: Record<string, string> = {};
 
 		if (width) style['--cs-width'] = `${width}px`;
+		if (typeof boardShare === 'number' && boardShare > 0 && boardShare < 1)
+			style['--cs-board-share'] = String(boardShare);
 		if (coordinateColor) style['--cs-coord-color'] = coordinateColor;
 
 		return Object.keys(style).length ? style : undefined;
-	}, [width, coordinateColor]);
+	}, [width, boardShare, coordinateColor]);
+
+	useLayoutEffect(() => {
+		const layout = layoutRef.current!;
+		const board = boardRowRef.current!;
+		const moves = movePaneRef.current!;
+		let boardHeight = 0;
+		let movesHeight = 0;
+
+		// Neither observed pane contains the controls or stretches vertically,
+		// so moving the controls cannot change which pane is taller.
+		const observer = new ResizeObserver((entries) => {
+			for (const { target, borderBoxSize } of entries) {
+				const height = borderBoxSize[0].blockSize;
+				if (target === board) boardHeight = height;
+				else movesHeight = height;
+			}
+
+			layout.classList.toggle(
+				'is-controls-under-board',
+				movesHeight > boardHeight
+			);
+		});
+
+		observer.observe(board, { box: 'border-box' });
+		observer.observe(moves, { box: 'border-box' });
+
+		return () => observer.disconnect();
+	}, []);
 
 	// Setup Chess.js API
 	const [initialChessLogic, firstPlayer, initialMoveNumber] = useMemo(() => {
@@ -665,12 +708,11 @@ export const ChessRepertoire = ({
 	useEffect(() => () => void autosave(), []);
 
 	/**
-	 * Write the dragged width back into the code block so the repertoire keeps its
-	 * size. Obsidian re-renders the block once its source changes, which drops
-	 * anything not yet on disk, so the repertoire is flushed first.
+	 * Save layout in the note, not in the shared repertoire data. Obsidian
+	 * re-renders the block once its source changes, so flush move edits first.
 	 */
-	const persistWidth = useCallback(
-		async (size: number) => {
+	const persistLayout = useCallback(
+		async (key: 'boardSize' | 'boardShare', value: number) => {
 			const info = ctx.getSectionInfo(containerEl);
 			const file = app.vault.getAbstractFileByPath(ctx.sourcePath);
 
@@ -680,33 +722,38 @@ export const ChessRepertoire = ({
 				await saveRepertoire();
 
 				await app.vault.process(file, (data) => {
-					const lines = data.split('\n');
-
-					// The section may have moved since it was rendered; only touch
-					// it if it still looks like our code block.
-					if (!lines[info.lineStart]?.trimStart().startsWith('```')) {
-						return data;
-					}
-
-					const body = lines.slice(info.lineStart + 1, info.lineEnd);
-					const existing = body.findIndex((line) => /^\s*boardSize\s*:/.test(line));
-
-					if (existing >= 0) body[existing] = `boardSize: ${size}`;
-					else body.push(`boardSize: ${size}`);
-
-					lines.splice(
-						info.lineStart + 1,
-						info.lineEnd - info.lineStart - 1,
-						...body
+					// Use the current fence, not the old end line: another resize can
+					// already have added a setting to this block.
+					const block = findCodeBlocks(data, 'chessRepertoire').find(
+						({ line }) => line === info.lineStart
 					);
+					if (
+						!block ||
+						parseBlockConfig(block.body).chessRepertoireId !== chessRepertoireId
+					)
+						return data;
 
+					const body = block.body.split('\n');
+					const setting = new RegExp(`^\\s*${key}\\s*:`);
+					const existing = body.findIndex((line) => setting.test(line));
+					const index =
+						block.line + 1 + (existing < 0 ? body.length : existing);
+					const lines = data.split('\n');
+					const line = lines[index];
+					const indent = line.match(/^[ \t]*/)![0];
+					const ending = line.endsWith('\r') ? '\r' : '';
+					const replacement = `${indent}${key}: ${value}${ending}`;
+
+					if (existing >= 0 && line === replacement) return data;
+
+					lines.splice(index, existing < 0 ? 0 : 1, replacement);
 					return lines.join('\n');
 				});
 			} catch (e) {
-				console.error('chess-repertoire: could not persist the board size', e);
+				console.error(`chess-repertoire: could not persist ${key}`, e);
 			}
 		},
-		[app, containerEl, ctx, saveRepertoire]
+		[app, chessRepertoireId, containerEl, ctx, saveRepertoire]
 	);
 
 	const onResizePointerDown = useCallback(
@@ -742,14 +789,65 @@ export const ChessRepertoire = ({
 
 				setWidth(nextWidth);
 				// Swallows its own failures; nothing here waits on the write.
-				void persistWidth(nextWidth);
+				void persistLayout('boardSize', nextWidth);
 			};
 
 			window.addEventListener('pointermove', onPointerMove);
 			window.addEventListener('pointerup', onPointerUp);
 		},
-		[persistWidth]
+		[persistLayout]
 	);
+
+	const onSplitPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+		if (!event.isPrimary || event.button !== 0 || splitDragRef.current) return;
+
+		const divider = event.currentTarget;
+		const layout = layoutRef.current!;
+		const layoutBounds = layout.getBoundingClientRect();
+		const dividerBounds = divider.getBoundingClientRect();
+		const style = getComputedStyle(layout);
+		const rtl = style.direction === 'rtl';
+		const startWidth = rtl
+			? layoutBounds.right - dividerBounds.right
+			: dividerBounds.left - layoutBounds.left;
+		const availableWidth = layoutBounds.width - dividerBounds.width;
+		const minWidth = parseFloat(style.getPropertyValue('--cs-board-min'));
+		const maxWidth =
+			availableWidth - parseFloat(style.getPropertyValue('--cs-moves-min'));
+		const startX = event.clientX;
+		const startShare = layout.style.getPropertyValue('--cs-board-share');
+		let boardWidth = startWidth;
+
+		event.preventDefault();
+		divider.setPointerCapture(event.pointerId);
+
+		splitDragRef.current = {
+			// Resize via CSS without re-rendering the board on every pointer move.
+			move: (clientX) => {
+				const delta = rtl ? startX - clientX : clientX - startX;
+				const nextWidth = Math.min(
+					maxWidth,
+					Math.max(minWidth, startWidth + delta)
+				);
+
+				if (nextWidth === boardWidth) return;
+
+				boardWidth = nextWidth;
+				layout.style.setProperty(
+					'--cs-board-share',
+					boardWidth === startWidth
+						? startShare
+						: String(boardWidth / availableWidth)
+				);
+			},
+			save: () => {
+				if (boardWidth !== startWidth) {
+					const share = Number((boardWidth / availableWidth).toFixed(6));
+					void persistLayout('boardShare', share);
+				}
+			},
+		};
+	};
 
 	/**
 	 * Chessground calls preventDefault on mousedown to drive dragging, which
@@ -1113,8 +1211,8 @@ export const ChessRepertoire = ({
 				isLocked={isLocked}
 			/>
 
-			<div className="cs-main">
-				<div className="cs-board-row">
+			<div className="cs-main" ref={layoutRef}>
+				<div className="cs-board-row" ref={boardRowRef}>
 					{/* Not in a drill: even without a best move, the bar dropping after
 					    a wrong move is the answer to the question being asked. */}
 					{showEvaluation && !trainer.isActive && (
@@ -1155,7 +1253,24 @@ export const ChessRepertoire = ({
 					</div>
 				</div>
 
+				<div
+					className="cs-split-divider"
+					title="Drag to resize the board and move list"
+					onPointerDown={onSplitPointerDown}
+					onPointerMove={(event) => {
+						if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+							splitDragRef.current?.move(event.clientX);
+						}
+					}}
+					onLostPointerCapture={() => {
+						const drag = splitDragRef.current;
+						splitDragRef.current = null;
+						drag?.save();
+					}}
+				/>
+
 				<PgnViewer
+					movePaneRef={movePaneRef}
 					history={gameState.repertoire.moves}
 					rootVariants={gameState.repertoire.rootVariants}
 					currentMoveId={currentMoveId}

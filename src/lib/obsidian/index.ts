@@ -10,6 +10,8 @@ import { findCodeBlocks } from 'src/lib/blocks';
  */
 type ChessRepertoireAppConfig = ChessRepertoirePluginSettings & {
 	chessRepertoireId: string;
+	/** Fraction of the space on either side of the divider used by the board. */
+	boardShare?: number;
 } & Record<string, unknown>;
 
 /**

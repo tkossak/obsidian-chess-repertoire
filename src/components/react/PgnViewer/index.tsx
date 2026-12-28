@@ -174,6 +174,7 @@ const Variations = ({ variants, depth, ...rest }: VariationsProps) => {
 };
 
 interface PgnViewerProps extends ControlActions, MoveListContext {
+	movePaneRef: React.Ref<HTMLDivElement>;
 	history: ChessRepertoireMove[];
 	/**
 	 * Alternatives to the first move. Drawn under it like any other variation,
@@ -221,6 +222,7 @@ const PlayerColorChip = ({
 
 export const PgnViewer = React.memo((props: PgnViewerProps) => {
 	const {
+		movePaneRef,
 		history,
 		rootVariants,
 		currentMoveId,
@@ -271,8 +273,8 @@ export const PgnViewer = React.memo((props: PgnViewerProps) => {
 		);
 	}, [firstPlayer, history, isTraining]);
 
-	return (
-		<div className="cs-side">
+	const movePane = (
+		<div className="cs-move-pane" ref={movePaneRef}>
 			<div className="cs-side-header">
 				<button
 					type="button"
@@ -368,6 +370,12 @@ export const PgnViewer = React.memo((props: PgnViewerProps) => {
 					})}
 				</div>
 			</div>
+		</div>
+	);
+
+	return (
+		<div className="cs-side">
+			{movePane}
 			<Controls {...controlActions} />
 		</div>
 	);

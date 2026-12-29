@@ -3,12 +3,12 @@ import {
 	ArrowRight,
 	ChevronsLeft,
 	ChevronsRight,
-	Download,
 	FlipVertical2,
 	GraduationCap,
 	Lock,
 	Network,
 	Save,
+	Share,
 	Undo2,
 	Unlock,
 } from 'lucide-react';
@@ -124,7 +124,7 @@ export const Controls = (props: ControlActions) => {
 						aria-label="Export the repertoire as PGN or FEN"
 						onClick={() => props.onExportButtonClick()}
 					>
-						<Download size={22} />
+						<Share size={22} />
 					</button>
 					<button
 						className={`cs-icon-button${props.isLocked ? ' is-active' : ''}`}
